@@ -40,7 +40,7 @@ public class DemoRecognizer extends AbstractRecognizer {
   private static final int READ_ERROR_DEAD_OBJECT = -6;
 
   private final TencentVadRecorder recorder;
-  private volatile XiaozhiSessionManager xiaozhiSessionManager;
+  private volatile XiaozhiSessionApi xiaozhiSessionManager;
   /** Cùng session với OpusStreamPlayer (TTS) để AEC có reference signal – giống Xiaozhi_Android-main. 0 = mặc định. */
   private final int audioSessionId;
   private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -62,10 +62,10 @@ public class DemoRecognizer extends AbstractRecognizer {
   /** Cùng luồng PCM gửi vào wake word (hey mini) – đảm bảo audio đang gửi Xiaozhi cũng được nhận bởi Porcupine. */
   private WakeWordPcmFeeder wakeWordPcmFeeder;
 
-  public void updateXiaozhiSession(XiaozhiSessionManager sessionManager) {
+  public void updateXiaozhiSession(XiaozhiSessionApi sessionManager) {
     this.xiaozhiSessionManager = sessionManager;
     loggedNoXiaozhiOnce = false;
-    Log.i(TAG, "XiaozhiSessionManager updated: " + (sessionManager != null ? "OK" : "NULL"));
+    Log.i(TAG, "Voice session updated: " + (sessionManager != null ? sessionManager.getTransportLabel() : "NULL"));
   }
 
   public void setWakeWordPcmFeeder(WakeWordPcmFeeder feeder) {
@@ -73,15 +73,15 @@ public class DemoRecognizer extends AbstractRecognizer {
     Log.i(TAG, "[WakeWord] setWakeWordPcmFeeder: " + (feeder != null ? "OK (cùng PCM với Xiaozhi) – có thể hey mini" : "null – sẽ không thể hey mini"));
   }
 
-  public DemoRecognizer(TencentVadRecorder recorder, XiaozhiSessionManager sessionManager) {
+  public DemoRecognizer(TencentVadRecorder recorder, XiaozhiSessionApi sessionManager) {
     this(recorder, sessionManager, 0);
   }
 
-  public DemoRecognizer(TencentVadRecorder recorder, XiaozhiSessionManager sessionManager, int audioSessionId) {
+  public DemoRecognizer(TencentVadRecorder recorder, XiaozhiSessionApi sessionManager, int audioSessionId) {
     this.recorder = recorder;
     this.xiaozhiSessionManager = sessionManager;
     this.audioSessionId = audioSessionId;
-    Log.i(TAG, "DemoRecognizer created, XiaozhiSessionManager=" + (sessionManager != null ? "OK" : "NULL (no libapp.so)"));
+    Log.i(TAG, "DemoRecognizer created, session=" + (sessionManager != null ? sessionManager.getTransportLabel() : "NULL"));
     recorder.registerRecordListener(new AudioRecordListener() {
       @Override public void onRecord(byte[] asrData, int length) {
         if (asrData == null || length <= 0) return;
@@ -115,7 +115,7 @@ public class DemoRecognizer extends AbstractRecognizer {
    * Robot đang nói vẫn feed KWS để gọi wake word ngắt lời được.
    */
   private boolean isUserTalkingToServer() {
-    XiaozhiSessionManager session = xiaozhiSessionManager;
+    XiaozhiSessionApi session = xiaozhiSessionManager;
     return session != null && session.isAcceptingServerPcm() && !session.isPlaybackOrGreetingActive();
   }
 
@@ -136,6 +136,13 @@ public class DemoRecognizer extends AbstractRecognizer {
       }
     }
     if (xiaozhiSessionManager != null) {
+      // Đang phát bình luận game trên loa → không gửi PCM (tránh AI nghe echo).
+      try {
+        if (com.ubtrobot.mini.speech.framework.demo.selfcontrol.SelfControlGameSpeak.isSpeaking()) {
+          return;
+        }
+      } catch (Throwable ignored) {
+      }
       // Mic kẹt trả toàn 0: gửi lên thì ASR server bịa câu ("Hẹn gặp lại ... video tiếp theo") → tưởng tạm biệt.
       if (peakAbs(frame, frame.length) <= DEAD_MIC_PEAK) {
         zeroFramesNotSent++;
@@ -252,7 +259,7 @@ public class DemoRecognizer extends AbstractRecognizer {
         } else if (silentSinceMs == 0) {
           silentSinceMs = nowMs;
         } else {
-          XiaozhiSessionManager session = xiaozhiSessionManager;
+          XiaozhiSessionApi session = xiaozhiSessionManager;
           boolean playing = session != null && session.isPlaybackOrGreetingActive();
           long deadAfterMs = playing ? DEAD_MIC_RESTART_DURING_PLAYBACK_MS : DEAD_MIC_RESTART_MS;
           long minIntervalMs = deadMicRestartStreak < DEAD_MIC_FAST_RETRIES
@@ -461,8 +468,26 @@ public class DemoRecognizer extends AbstractRecognizer {
     startDirectAudioRecord();
   }
 
+  /**
+   * Sau TTS Direct AI (Gemini/OpenAI): chỉ đảm bảo mic đang chạy — không stop+start
+   * (restart mỗi câu → HAL mic = 0 → STT rác → TTS dồn dập).
+   */
+  public void ensureMicRunningAfterTts() {
+    if (directRecordRunning.get() && directRecord != null) {
+      Log.i(TAG, "ensureMicRunningAfterTts: mic đang chạy — bỏ qua restart");
+      return;
+    }
+    Log.i(TAG, "ensureMicRunningAfterTts: mic tắt → start");
+    startDirectAudioRecord();
+  }
+
   public void startRecognizingAfterTtsReconnect() {
     Log.i(TAG, "startRecognizingAfterTtsReconnect: restart directRecord, giữ nguyên WS");
     restartDirectAudioRecord();
+  }
+
+  /** Direct AI: soft resume (không tear-down AudioRecord). */
+  public void startRecognizingAfterDirectAiTts() {
+    ensureMicRunningAfterTts();
   }
 }

@@ -98,6 +98,7 @@ class XiaozhiSessionManager private constructor(
     override fun getTransportLabel(): String = delegate.getTransportLabel()
     override fun isInFirstGreetingPhase(): Boolean = delegate.isInFirstGreetingPhase()
     override fun isPlaybackOrGreetingActive(): Boolean = delegate.isPlaybackOrGreetingActive()
+    override fun isConversationActive(): Boolean = delegate.isConversationActive()
     override fun isAcceptingServerPcm(): Boolean = delegate.isAcceptingServerPcm()
     override fun setOnWebSocketSessionReady(callback: () -> Unit) = delegate.setOnWebSocketSessionReady(callback)
     override fun forceStopPlaybackForHeyMini() = delegate.forceStopPlaybackForHeyMini()

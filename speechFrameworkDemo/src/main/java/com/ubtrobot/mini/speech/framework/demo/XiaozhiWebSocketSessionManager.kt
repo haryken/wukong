@@ -64,7 +64,6 @@ class XiaozhiWebSocketSessionManager(
         private const val DETECT_GREET_TEXT = "xin chào"
         /** Im lặng quá lâu → gửi detect này (không đóng WS). */
         private const val DETECT_NUDGE_TEXT = "hãy khơi gợi"
-        private const val IDLE_NUDGE_MS = 30_000L
 
         @JvmStatic
         fun noteRobotSkillPcmSuppress(durationMs: Long, reason: String) {
@@ -171,6 +170,13 @@ class XiaozhiWebSocketSessionManager(
     override fun isPlaybackOrGreetingActive(): Boolean =
         suppressServerPcmUntilFirstGreetingDone || isTtsPlaying || OttoMusicPlayer.isPlaying()
 
+    override fun isConversationActive(): Boolean =
+        !sessionClosedAwaitWake ||
+            isTtsPlaying ||
+            suppressServerPcmUntilFirstGreetingDone ||
+            protocol.isAudioChannelOpened() ||
+            wasWakeHandledRecently()
+
     override fun isAcceptingServerPcm(): Boolean = canSendPcmNow()
 
     private fun finishFirstGreetingPhase(reason: String, forceClear: Boolean = false) {
@@ -195,20 +201,29 @@ class XiaozhiWebSocketSessionManager(
             return
         }
         lastUserSpokeMs = System.currentTimeMillis()
+        try {
+            IdleAmbientSkillScheduler.noteCommunicating()
+        } catch (_: Throwable) {
+        }
         armIdleNudgeWatch("user STT")
     }
 
     private fun cancelIdleNudgeWatch(reason: String) {
         idleNudgeJob?.cancel()
         idleNudgeJob = null
-        Log.d(TAG, "[Idle] hủy đếm 30s – $reason")
+        Log.d(TAG, "[Idle] hủy đếm – $reason")
     }
 
     /**
-     * Đếm 30s im lặng khi WS mở + mic sẵn → gửi detect khơi gợi, **không đóng WebSocket**.
+     * Đếm im lặng khi WS mở + mic sẵn → gửi detect khơi gợi, **không đóng WebSocket**.
+     * Khoảng thời gian / bật-tắt lấy từ [IdleNudgeSettings] (UI bot-setting).
      */
     private fun armIdleNudgeWatch(reason: String) {
         idleNudgeJob?.cancel()
+        if (!com.ubtrobot.mini.speech.framework.demo.selfcontrol.IdleNudgeSettings.isEnabled()) {
+            idleNudgeJob = null
+            return
+        }
         if (OttoMusicPlayer.isPlaying()) {
             idleNudgeJob = null
             return
@@ -221,20 +236,22 @@ class XiaozhiWebSocketSessionManager(
             idleNudgeJob = null
             return
         }
+        val idleMs = com.ubtrobot.mini.speech.framework.demo.selfcontrol.IdleNudgeSettings.intervalMs()
         val gen = ++idleNudgeGeneration
         idleNudgeJob = scope.launch {
-            Log.d(TAG, "[Idle] đếm ${IDLE_NUDGE_MS / 1000}s im lặng ($reason)")
-            delay(IDLE_NUDGE_MS)
+            Log.d(TAG, "[Idle] đếm ${idleMs / 1000}s im lặng ($reason)")
+            delay(idleMs)
             if (gen != idleNudgeGeneration) return@launch
+            if (!com.ubtrobot.mini.speech.framework.demo.selfcontrol.IdleNudgeSettings.isEnabled()) return@launch
             if (!protocol.isAudioChannelOpened() || sessionClosedAwaitWake) return@launch
             if (isTtsPlaying || suppressServerPcmUntilFirstGreetingDone) return@launch
             if (OttoMusicPlayer.isPlaying()) return@launch
             val sinceSpeak = System.currentTimeMillis() - lastUserSpokeMs
-            if (lastUserSpokeMs != 0L && sinceSpeak < IDLE_NUDGE_MS - 500L) {
+            if (lastUserSpokeMs != 0L && sinceSpeak < idleMs - 500L) {
                 armIdleNudgeWatch("user vừa nói")
                 return@launch
             }
-            Log.i(TAG, "[Idle] ${IDLE_NUDGE_MS / 1000}s không nói → detect \"$DETECT_NUDGE_TEXT\" (giữ WS mở)")
+            Log.i(TAG, "[Idle] ${idleMs / 1000}s không nói → detect \"$DETECT_NUDGE_TEXT\" (giữ WS mở)")
             suppressServerPcmUntilFirstGreetingDone = true
             heyMiniJustTriggered = true
             try {
@@ -633,6 +650,10 @@ class XiaozhiWebSocketSessionManager(
                                     isTtsPlayingSinceMs = System.currentTimeMillis()
                                 }
                                 cancelIdleNudgeWatch("TTS start")
+                                try {
+                                    IdleAmbientSkillScheduler.noteCommunicating()
+                                } catch (_: Throwable) {
+                                }
                                 if (heyMiniJustTriggered && suppressServerPcmUntilFirstGreetingDone) {
                                     onTtsStarted?.invoke()
                                     return@collect

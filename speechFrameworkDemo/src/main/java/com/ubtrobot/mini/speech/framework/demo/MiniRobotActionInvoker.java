@@ -438,6 +438,11 @@ public final class MiniRobotActionInvoker {
         invokeStandUp();
     }
 
+    /** Ngồi xuống (StandUpApi.sitdown) — dùng idle rest VI thay skill POWER_SAVING tiếng Trung. */
+    public static void performSitDownSync() {
+        invokeSitDown();
+    }
+
     /**
      * Trễ rồi gọi đứng trên background thread (không chặn main looper — tránh làm chậm feed PCM / Porcupine).
      *
@@ -504,6 +509,13 @@ public final class MiniRobotActionInvoker {
         JSONObject args = cmd.optJSONObject("arguments");
         if (args == null) args = cmd.optJSONObject("params");
         invokeToolByName(name, args != null ? args : new JSONObject());
+    }
+
+    /**
+     * Gọi tool MCP từ Direct AI (OpenAI / Gemini / Grok / Pipeline) — cùng path với Xiaozhi tools/call.
+     */
+    public static void executeMcpTool(String toolName, JSONObject arguments) {
+        invokeToolByName(toolName, arguments != null ? arguments : new JSONObject());
     }
 
     /**
@@ -711,17 +723,57 @@ public final class MiniRobotActionInvoker {
         return false;
     }
 
-    private static void invokeShutDownSkill() {
+    /** true nếu tên skill/intent là tắt nguồn (UI tryout / MCP / voice). */
+    public static boolean isShutDownSkillName(String name) {
+        if (name == null) return false;
+        String n = name.trim().toLowerCase(Locale.US).replace('-', '_');
+        return n.equals("shut_down")
+                || n.equals("shutdown")
+                || n.equals("shuttingdown")
+                || n.equals("turn_off_robot")
+                || n.contains("shut_down")
+                || n.contains("shutdown");
+    }
+
+    /**
+     * Tắt nguồn có overlay tiếng Việt/Anh (UI tryout, MCP, nút nguồn nếu bắt được).
+     * Không gọi {@link #beginTryoutSfxMute} trước — mute sẽ làm mất TTS tạm biệt.
+     */
+    public static void invokeShutDownSkill() {
         suppressLlmEmotionForRobotAction(SUPPRESS_LLM_EMOTION_FOR_ACTION_MS);
         if (ExploreModeController.isActive()) {
             ExploreModeController.stop();
         }
-        if (trySkillApiStartByIntentName(SKILL_API_SHUT_DOWN)) {
-            Log.i(TAG, "Tắt máy: SkillApi.startSkill(SHUT_DOWN)");
-            return;
+        // Bỏ mute tryout nếu đang bật — cần MUSIC để đọc tạm biệt.
+        try {
+            endTryoutSfxMuteNow();
+        } catch (Throwable ignored) {
         }
-        invokeStartSkillByIntent("turn_off_robot");
-        Log.w(TAG, "Tắt máy: SkillApi SHUT_DOWN thất bại — fallback turn_off_robot");
+        // TTS tạm biệt + mute SFX Trung trên thread nền (tránh ANR / nhầm câu chào boot).
+        new Thread(() -> {
+            long padMs = 0L;
+            try {
+                padMs = com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings
+                        .INSTANCE.prepareShutdownOverlay();
+            } catch (Throwable t) {
+                Log.w(TAG, "shutdown overlay: " + t.getMessage());
+            }
+            if (padMs > 0L) {
+                try {
+                    Thread.sleep(padMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                if (trySkillApiStartByIntentName(SKILL_API_SHUT_DOWN)) {
+                    Log.i(TAG, "Tắt máy: SkillApi.startSkill(SHUT_DOWN) (sau overlay)");
+                    return;
+                }
+                invokeStartSkillByIntent("turn_off_robot");
+                Log.w(TAG, "Tắt máy: SkillApi SHUT_DOWN thất bại — fallback turn_off_robot");
+            });
+        }, "ShutDownOverlay").start();
     }
 
     /** MCP {@code self.otto.taiji} — ROM {@code TAIJI}; chỉ khi {@code tools/call} đúng tên tool (giống {@code self.otto.walk_forward}). */
@@ -991,6 +1043,14 @@ public final class MiniRobotActionInvoker {
      * gọi {@code SkillApi.startSkill} để robot vừa nói (TTS) vừa làm động tác.
      */
     public static void applyLlmEmotionFromServer(String emotion) {
+        applyLlmEmotionFromServer(emotion, false);
+    }
+
+    /**
+     * @param forceFromTool true = tool {@code self.emotion.show}: vẫn đổi mắt dù đang suppress
+     *                      (jump/dance…); body chỉ chạy khi không suppress.
+     */
+    public static void applyLlmEmotionFromServer(String emotion, boolean forceFromTool) {
         if (emotion == null || emotion.isEmpty()) {
             return;
         }
@@ -1006,7 +1066,8 @@ public final class MiniRobotActionInvoker {
             IdleAmbientSkillScheduler.noteCommunicating();
         } catch (Throwable ignored) {
         }
-        if (System.currentTimeMillis() < suppressLlmEmotionUntilMs) {
+        final boolean suppressed = System.currentTimeMillis() < suppressLlmEmotionUntilMs;
+        if (suppressed && !forceFromTool) {
             long leftSec = (suppressLlmEmotionUntilMs - System.currentTimeMillis() + 999) / 1000;
             Log.i(TAG, "LLM emotion \"" + emotion + "\" bỏ qua — còn ~" + leftSec + "s ("
                     + suppressLlmEmotionReason + ")");
@@ -1018,6 +1079,11 @@ public final class MiniRobotActionInvoker {
             ActivationEyeDisplay.playLlmEmotionEyes(eyeName);
         } catch (Throwable t) {
             Log.w(TAG, "LLM emotion eyes: " + t.getMessage());
+        }
+        if (suppressed) {
+            Log.i(TAG, "LLM emotion \"" + emotionIn + "\" → mắt=" + eyeName
+                    + " (bỏ body — đang " + suppressLlmEmotionReason + ")");
+            return;
         }
         String skillName = LlmEmotionSkillMapper.resolveSkillName(emotion);
         long now = System.currentTimeMillis();
@@ -2001,6 +2067,12 @@ public final class MiniRobotActionInvoker {
             return false;
         }
         String n = name.trim();
+        // Tắt nguồn: không mute tryout — cần MUSIC đọc “Tạm biệt…” rồi mới SHUT_DOWN.
+        if (isShutDownSkillName(n)) {
+            Log.i(TAG, "Tryout/UI SHUT_DOWN → overlay + skill (không mute SFX trước)");
+            invokeShutDownSkill();
+            return true;
+        }
         boolean isDance = AlphaMiniRomDanceSkills.isRomDanceSkillName(n);
         // Skill không phải múa luôn mute SFX hệ thống (vd. I_FELL_OUT_OF_LOVE).
         if (isDance && danceMusic) {

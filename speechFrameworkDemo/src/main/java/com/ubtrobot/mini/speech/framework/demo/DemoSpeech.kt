@@ -22,6 +22,9 @@ import com.ubtrobot.mini.speech.framework.ServiceConstants
 import com.ubtrobot.mini.speech.framework.SpeechModuleFactory
 import com.ubtrobot.mini.speech.framework.SpeechSettingStub
 import com.ubtrobot.mini.speech.framework.WakeupAudioPlayer
+import com.ubtrobot.mini.speech.framework.demo.directai.AiBackend
+import com.ubtrobot.mini.speech.framework.demo.directai.AiBackendSettings
+import com.ubtrobot.mini.speech.framework.demo.directai.VoiceSessionFactory
 import com.ubtrobot.mini.speech.framework.demo.selfcontrol.SelfControlHttpServer
 import com.ubtrobot.mini.speech.framework.demo.selfcontrol.SelfControlMqttIdentityPatch
 import com.ubtrobot.mini.speech.framework.demo.selfcontrol.SelfControlPresets
@@ -88,7 +91,7 @@ object DemoSpeech : SpeechModuleFactory() {
     private var speechServiceStub: CompositeSpeechService? = null
     /** Wake detector (Sherpa / Porcupine, đổi trên web :8080) – cần start lại sau TTS stop để hey mini hoạt động. */
     private var wakeUpDetectorRef: SwitchableWakeUpDetector? = null
-    private var xiaozhiSessionRef: XiaozhiSessionManager? = null
+    private var xiaozhiSessionRef: XiaozhiSessionApi? = null
     private var xiaozhiAudioSessionId: Int = 0
     @Volatile
     private var localReadySignaled: Boolean = false
@@ -147,10 +150,15 @@ object DemoSpeech : SpeechModuleFactory() {
         XiaozhiDns.init(appContext)
         XiaozhiMqttConfigStore.init(appContext)
         SelfControlStore.init(appContext)
+        AiBackendSettings.init(appContext)
+        com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.init(appContext)
+        com.ubtrobot.mini.speech.framework.demo.selfcontrol.IdleNudgeSettings.init(appContext)
         SelfControlHttpServer.setOnIdentityChanged { applyDeviceIdentityFromSelfControl() }
+        SelfControlHttpServer.setOnAiBackendChanged { applyAiBackendFromSelfControl() }
         SelfControlHttpServer.start(appContext)
         //Load the wake-up sound effect in advance
         WakeupAudioPlayer.get(appContext)
+        com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.onAppBootReady()
 
         val hostService = service!!
 
@@ -312,7 +320,7 @@ object DemoSpeech : SpeechModuleFactory() {
                     // thì AEC mới tạo được (một số thiết bị dùng session tùy chỉnh báo "not enough memory" / -22).
                     val audioSessionId = 0
                     xiaozhiAudioSessionId = audioSessionId
-                    val xiaozhi = createXiaozhiSessionManager(audioSessionId)
+                    val xiaozhi = createVoiceSession(audioSessionId)
                     xiaozhiSessionRef = xiaozhi
                     // Ready online: không ting/smile — chỉ hey mini / chạm đầu / mở mic lại.
                     xiaozhi?.setOnWebSocketSessionReady {
@@ -321,7 +329,9 @@ object DemoSpeech : SpeechModuleFactory() {
                         LogUtils.i(TAG, "[Ready] Online ready (StandUp đã ưu tiên lúc bootstrap)")
                     }
                     val opusLabel = when {
-                        xiaozhi == null -> "NULL (Opus init fail)"
+                        xiaozhi == null -> "NULL (session init fail)"
+                        AiBackendSettings.backend() != AiBackend.XIAOZHI ->
+                            "OK (${xiaozhi.getTransportLabel()})"
                         NativeOpusBootstrap.isNativeAvailable() ->
                             "OK (${xiaozhiTransportLabel()} + native libapp.so + ổn định 1)"
                         else ->
@@ -395,6 +405,29 @@ object DemoSpeech : SpeechModuleFactory() {
      */
     private fun xiaozhiTransportLabel(): String =
         xiaozhiSessionRef?.getTransportLabel() ?: "WebSocket"
+
+    /** Session theo AI trên :8080 — Xiaozhi hoặc Direct AI / Off. */
+    private fun createVoiceSession(audioSessionId: Int): XiaozhiSessionApi? {
+        AiBackendSettings.init(appContext)
+        if (AiBackendSettings.backend() != AiBackend.XIAOZHI) {
+            return VoiceSessionFactory.createNonXiaozhi(
+                appContext,
+                audioSessionId,
+                onTtsStoppedRestartMic = { resumeDirectAiMicAfterTts() },
+                onTtsStarted = {
+                    Handler(Looper.getMainLooper()).post {
+                        wakeUpDetectorRef?.suppressWakeFor(800L)
+                    }
+                },
+                onFirstGreetingMicReady = {
+                    Handler(Looper.getMainLooper()).post {
+                        wakeUpDetectorRef?.clearSuppressWake()
+                    }
+                }
+            )
+        }
+        return createXiaozhiSessionManager(audioSessionId)
+    }
 
     private fun createXiaozhiSessionManager(audioSessionId: Int): XiaozhiSessionManager? {
         val identity = XiaozhiDeviceIdentityStore.getOrCreate(appContext)
@@ -535,8 +568,11 @@ object DemoSpeech : SpeechModuleFactory() {
                 } catch (_: Exception) {
                 }
 
-                // Otto fast path (WS): Close sạch → Device-Id mới → Open — không dispose cả Opus/OkHttp.
-                if (old != null && old.getTransportLabel().contains("WebSocket", ignoreCase = true)) {
+                // Otto fast path (WS Xiaozhi): Close sạch → Device-Id mới → Open — không dispose cả Opus/OkHttp.
+                if (old != null
+                    && AiBackendSettings.backend() == AiBackend.XIAOZHI
+                    && old.getTransportLabel().contains("WebSocket", ignoreCase = true)
+                ) {
                     LogUtils.i(TAG, "ApplyDeviceIdentity Otto in-place switch Device-Id=$deviceId")
                     val switched = try {
                         old.switchDeviceIdentity(deviceId, clientId)
@@ -579,7 +615,7 @@ object DemoSpeech : SpeechModuleFactory() {
                     return@runOnNonUIThread
                 }
 
-                val session = createXiaozhiSessionManager(xiaozhiAudioSessionId)
+                val session = createVoiceSession(xiaozhiAudioSessionId)
                 if (gen != identityApplyGen.get()) {
                     try {
                         session?.dispose()
@@ -662,6 +698,23 @@ object DemoSpeech : SpeechModuleFactory() {
     fun exitMusicOnlyMode() {
         LogUtils.i(TAG, "exitMusicOnlyMode")
         xiaozhiSessionRef?.exitMusicOnlyMode()
+    }
+
+    /**
+     * Bình luận game (Google TTS trên loa) — chỉ cắt TTS AI đang phát, giữ WS mở.
+     * Giống WireOS: SayText/game_speak không chen với TTS hội thoại.
+     */
+    @JvmStatic
+    fun pausePlaybackForGameSpeak() {
+        try {
+            xiaozhiSessionRef?.forceStopPlaybackForHeyMini()
+        } catch (e: Exception) {
+            LogUtils.w(TAG, "pausePlaybackForGameSpeak: ${e.message}")
+        }
+        try {
+            IdleAmbientSkillScheduler.noteCommunicating()
+        } catch (_: Exception) {
+        }
     }
 
     /**
@@ -846,6 +899,9 @@ object DemoSpeech : SpeechModuleFactory() {
 
     @JvmStatic
     fun applyTransportFromUi(@Suppress("UNUSED_PARAMETER") context: Context): String {
+        if (AiBackendSettings.backend() != AiBackend.XIAOZHI) {
+            return applyAiBackendFromSelfControl()
+        }
         val transport = XiaozhiTransportPreference.get(context)
         val newLabel = when {
             transport == XiaozhiTransportType.MQTT && XiaozhiMqttConfigStore.hasConfig() ->
@@ -865,12 +921,59 @@ object DemoSpeech : SpeechModuleFactory() {
         } catch (e: Exception) {
             LogUtils.w(TAG, "dispose old session: ${e.message}")
         }
-        val session = createXiaozhiSessionManager(xiaozhiAudioSessionId)
+        val session = createVoiceSession(xiaozhiAudioSessionId)
         xiaozhiSessionRef = session
         (recognizer as? DemoRecognizer)?.updateXiaozhiSession(session)
         LogUtils.i(TAG, "applyTransportFromUi: đổi transport → $newLabel (WS/MQTT tách bạch)")
         retryWakeAfterTransportSwapIfNeeded()
         return newLabel
+    }
+
+    /** Đổi AI giao tiếp từ web :8080 — dispose session cũ, tạo session mới. */
+    @JvmStatic
+    fun applyAiBackendFromSelfControl(): String {
+        AiBackendSettings.init(appContext)
+        val backend = AiBackendSettings.backend()
+        val oldLabel = try {
+            xiaozhiSessionRef?.getTransportLabel()
+        } catch (_: Exception) {
+            null
+        }
+        LogUtils.i(TAG, "applyAiBackend start prefs=${backend.id} oldSession=$oldLabel")
+        // Đổi sang Direct AI: tắt QR cấu hình nếu đang chớp trên mắt.
+        if (backend != AiBackend.XIAOZHI) {
+            try {
+                if (ActivationEyeDisplay.isQrShowing()) {
+                    ActivationEyeDisplay.dismissQrEyes()
+                    LogUtils.i(TAG, "applyAiBackend: dismiss QR (backend=$backend)")
+                }
+            } catch (e: Exception) {
+                LogUtils.w(TAG, "dismiss QR: ${e.message}")
+            }
+        }
+        val old = xiaozhiSessionRef
+        try {
+            old?.forceStopPlaybackForHeyMini()
+        } catch (_: Exception) {
+        }
+        try {
+            old?.dispose()
+        } catch (e: Exception) {
+            LogUtils.w(TAG, "applyAiBackend dispose: ${e.message}")
+        }
+        onlineReadySignaled = false
+        val session = createVoiceSession(xiaozhiAudioSessionId)
+        xiaozhiSessionRef = session
+        (recognizer as? DemoRecognizer)?.updateXiaozhiSession(session)
+        session?.setOnWebSocketSessionReady {
+            if (onlineReadySignaled) return@setOnWebSocketSessionReady
+            onlineReadySignaled = true
+            LogUtils.i(TAG, "[Ready] AI backend ready: ${session.getTransportLabel()}")
+        }
+        val label = session?.getTransportLabel() ?: backend.label
+        LogUtils.i(TAG, "applyAiBackend → $label (id=${backend.id}) hasKey=${AiBackendSettings.hasRequiredKey(backend)}")
+        retryWakeAfterTransportSwapIfNeeded()
+        return label
     }
 
     /** Sau OTA đổi WS→MQTT: wake trước đó bị dispose/cancel — mở lại kênh. */
@@ -993,7 +1096,7 @@ object DemoSpeech : SpeechModuleFactory() {
         }
     }
 
-    /** Sau TTS stop + reconnect: mic + recognizer; KWS đã chạy từ init – không gọi start() lại. */
+    /** Sau TTS Xiaozhi: restart mic (AEC/HAL). */
     private fun resumeXiaozhiMicAfterTts() {
         Handler(Looper.getMainLooper()).post {
             try {
@@ -1001,6 +1104,18 @@ object DemoSpeech : SpeechModuleFactory() {
                 (recognizer as? DemoRecognizer)?.startRecognizingAfterTtsReconnect()
             } catch (e: Exception) {
                 LogUtils.e(TAG, "resumeXiaozhiMicAfterTts error: $e", e)
+            }
+        }
+    }
+
+    /** Sau TTS Gemini/OpenAI/Grok: soft mic (ting/smile do DirectAiSessionManager). */
+    private fun resumeDirectAiMicAfterTts() {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                LogUtils.i(TAG, "resumeDirectAiMicAfterTts: soft ensure mic")
+                (recognizer as? DemoRecognizer)?.startRecognizingAfterDirectAiTts()
+            } catch (e: Exception) {
+                LogUtils.e(TAG, "resumeDirectAiMicAfterTts: ${e.message}", e)
             }
         }
     }

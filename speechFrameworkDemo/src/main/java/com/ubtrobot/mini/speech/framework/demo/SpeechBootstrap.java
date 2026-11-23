@@ -28,6 +28,13 @@ public final class SpeechBootstrap {
         Context app = context.getApplicationContext();
         Log.i(TAG, "khởi động speech stack (DemoMaster + MicArray AAR)");
 
+        try {
+            com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.INSTANCE
+                .init(app);
+        } catch (Throwable t) {
+            Log.w(TAG, "SystemSound boot: " + t.getMessage());
+        }
+
         // Encode sẵn cặp mắt Self-Control (IP+QR) trước khi Xiaozhi sẵn sàng.
         try {
             ActivationEyeDisplay.startBootSelfControlEyeWarm(app);
@@ -45,6 +52,13 @@ public final class SpeechBootstrap {
         startIfNotRunning(app, DemoMasterService.class);
         startIfNotRunning(app, MicrophoneArrayService.class);
         startKeepAliveOnce(app);
+        // Bind :8080 sớm (kể cả process :speech) — tránh UI Failed to fetch khi process chính bị kill.
+        try {
+            com.ubtrobot.mini.speech.framework.demo.selfcontrol.SelfControlHttpServer.INSTANCE
+                .start(app);
+        } catch (Throwable t) {
+            Log.w(TAG, "SelfControlHttpServer: " + t.getMessage());
+        }
         try {
             com.ubtrobot.mini.speech.framework.demo.wificonfig.WifiProvisionController.start(app);
         } catch (Throwable t) {

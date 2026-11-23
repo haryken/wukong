@@ -62,6 +62,18 @@ object XiaozhiDeviceIdentityStore {
         save(sp, Identity(SelfControlPresets.normalizeMac(deviceId), cur.clientId))
     }
 
+    /** Ghi Client-Id thủ công (UI Tự cấu hình giống WireOS). Trống → UUID mới. */
+    fun setClientId(context: Context, clientIdRaw: String): Identity {
+        SelfControlStore.init(context)
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val deviceId = resolveDeviceIdOrFallback()
+        val clientId = clientIdRaw.trim().ifBlank { UUID.randomUUID().toString() }
+        val identity = Identity(deviceId, clientId)
+        save(sp, identity)
+        Log.i(TAG, "setClientId Client-Id=$clientId Device-Id=$deviceId")
+        return identity
+    }
+
     private fun resolveDeviceIdOrFallback(): String {
         return SelfControlStore.resolveDeviceId().ifBlank {
             RobotWlanMacReader.readWlan0Mac()?.lowercase()

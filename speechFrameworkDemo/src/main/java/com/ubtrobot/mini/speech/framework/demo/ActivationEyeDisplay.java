@@ -91,14 +91,29 @@ public class ActivationEyeDisplay {
       "wakeup", "normal", "default", "idle", "w_basic_001", "emo_001", "codemao1"
   };
 
-  /** Express mắt cười giống lúc wake / sẵn sàng nghe. */
+  /** Express mắt cười giống lúc wake / sẵn sàng nghe — tránh w_basic_* (đụng idle policy → giật). */
   private static final String[] LISTEN_READY_SMILE = {
-      "wakeup", "w_basic_001", "emo_001", "normal"
+      "wakeup", "emo_001", "normal"
   };
   /** Tránh spam doExpress (Online+wake+TTS+ting) → ActivateException / mắt giật. */
   private static final AtomicBoolean smileRunning = new AtomicBoolean(false);
   private static volatile long lastSmileAtMs = 0L;
   private static final long SMILE_DEBOUNCE_MS = 2500L;
+
+  /**
+   * Gate chung doExpress: sticky eye-all không cho interrupt → gọi chồng = Forbidden spam
+   * (MST CompetitionManager mỗi vài ms). Serialize + debounce + stop trước khi xin lại.
+   */
+  private static final Object EXPRESS_GATE = new Object();
+  private static final AtomicBoolean expressInFlight = new AtomicBoolean(false);
+  private static volatile long lastExpressAtMs = 0L;
+  private static volatile String lastExpressName = "";
+  /** Emotion LLM: cùng tên / gọi liên tiếp bỏ qua. */
+  private static final long EMOTION_DEBOUNCE_MS = 900L;
+  /** Smile bỏ qua nếu vừa phát express (emotion/smile) gần đây. */
+  private static final long SMILE_AFTER_EXPRESS_SKIP_MS = 1800L;
+  /** Khoảng tối thiểu giữa hai lần activate express (bất kỳ). */
+  private static final long EXPRESS_MIN_GAP_MS = 250L;
 
   /** Đang hiện streaming_media_* suốt lúc Otto phát nhạc — tắt khi hết/stop / mở lại WS. */
   private static final AtomicBoolean musicExpressActive = new AtomicBoolean(false);
@@ -174,7 +189,7 @@ public class ActivationEyeDisplay {
 
   /**
    * Mắt cười như vừa đánh thức — gọi cùng tiếng ting khi mở mic lại sau TTS.
-   * Debounce: nhiều chỗ gọi liên tiếp chỉ chạy 1 lần.
+   * Debounce: nhiều chỗ gọi liên tiếp chỉ chạy 1 lần; bỏ qua nếu vừa có express/emotion.
    */
   public static void showWakeupSmileEyes() {
     if (qrShowing.get()) {
@@ -190,6 +205,14 @@ public class ActivationEyeDisplay {
       Log.d(TAG, "showWakeupSmileEyes debounced");
       return;
     }
+    if (now - lastExpressAtMs < SMILE_AFTER_EXPRESS_SKIP_MS) {
+      Log.d(TAG, "showWakeupSmileEyes skip – vừa express \"" + lastExpressName + "\"");
+      return;
+    }
+    if (expressInFlight.get()) {
+      Log.d(TAG, "showWakeupSmileEyes skip – express đang chạy");
+      return;
+    }
     if (!smileRunning.compareAndSet(false, true)) {
       Log.d(TAG, "showWakeupSmileEyes skip – đang chạy");
       return;
@@ -201,43 +224,98 @@ public class ActivationEyeDisplay {
           Log.i(TAG, "showWakeupSmileEyes aborted – QR/nhạc đang hiện");
           return;
         }
-        ExpressApi api;
-        try {
-          api = ExpressApi.get();
-        } catch (Throwable t) {
-          Log.w(TAG, "ExpressApi: " + t.getMessage());
+        if (!tryBeginExpress("smile")) {
           return;
         }
-        for (String name : LISTEN_READY_SMILE) {
+        try {
+          ExpressApi api;
           try {
-            if (musicExpressActive.get() || qrShowing.get()) return;
-            CountDownLatch done = new CountDownLatch(1);
-            api.doExpress(name, 1, Priority.HIGH, new AnimationListener() {
-              @Override public void onAnimationStart() {
-              }
-
-              @Override public void onAnimationEnd(int i) {
-                done.countDown();
-              }
-
-              @Override public void onAnimationRepeat(int loopNumber) {
-              }
-            });
-            if (done.await(1500, TimeUnit.MILLISECONDS)) {
-              Log.i(TAG, "Listen-ready smile OK express=" + name);
-              return;
-            }
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
+            api = ExpressApi.get();
           } catch (Throwable t) {
-            Log.d(TAG, "Listen-ready smile miss " + name + ": " + t.getMessage());
+            Log.w(TAG, "ExpressApi: " + t.getMessage());
+            return;
           }
+          // Một lần activate: thử list tuần tự, stop sticky trước mỗi lần để tránh Forbidden spam.
+          for (String name : LISTEN_READY_SMILE) {
+            try {
+              if (musicExpressActive.get() || qrShowing.get()) return;
+              softStopExpress(api);
+              CountDownLatch done = new CountDownLatch(1);
+              final AtomicBoolean started = new AtomicBoolean(false);
+              api.doExpress(name, 1, Priority.HIGH, new AnimationListener() {
+                @Override public void onAnimationStart() {
+                  started.set(true);
+                }
+
+                @Override public void onAnimationEnd(int i) {
+                  done.countDown();
+                }
+
+                @Override public void onAnimationRepeat(int loopNumber) {
+                }
+              });
+              markExpressFired(name);
+              if (done.await(1200, TimeUnit.MILLISECONDS) || started.get()) {
+                Log.i(TAG, "Listen-ready smile OK express=" + name);
+                return;
+              }
+              // Timeout chưa start → thử tên kế (đã softStop ở đầu vòng sau).
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              return;
+            } catch (Throwable t) {
+              Log.d(TAG, "Listen-ready smile miss " + name + ": " + t.getMessage());
+            }
+          }
+        } finally {
+          endExpress();
         }
       } finally {
         smileRunning.set(false);
       }
     }, "ListenReadySmile").start();
+  }
+
+  /** Nhả sticky eye-all trước khi xin express mới — tránh Forbidden flood. */
+  private static void softStopExpress(ExpressApi api) {
+    if (api == null) return;
+    try {
+      api.stopExpress();
+      Thread.sleep(40);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Throwable ignored) {
+    }
+  }
+
+  /**
+   * @return false nếu đang có express khác / quá sát lần trước → bỏ qua (không activate).
+   */
+  private static boolean tryBeginExpress(String reason) {
+    long now = System.currentTimeMillis();
+    synchronized (EXPRESS_GATE) {
+      if (expressInFlight.get()) {
+        Log.d(TAG, "express skip (" + reason + ") – in-flight \"" + lastExpressName + "\"");
+        return false;
+      }
+      if (now - lastExpressAtMs < EXPRESS_MIN_GAP_MS) {
+        Log.d(TAG, "express skip (" + reason + ") – min-gap");
+        return false;
+      }
+      expressInFlight.set(true);
+      return true;
+    }
+  }
+
+  private static void markExpressFired(String name) {
+    synchronized (EXPRESS_GATE) {
+      lastExpressName = name != null ? name : "";
+      lastExpressAtMs = System.currentTimeMillis();
+    }
+  }
+
+  private static void endExpress() {
+    expressInFlight.set(false);
   }
 
   /**
@@ -554,18 +632,26 @@ public class ActivationEyeDisplay {
   }
 
   private static void holdQrLoop(int epoch, EyeScreenApi api, Bitmap left, Bitmap right, long holdEnd) {
+    int holdMiss = 0;
     while (System.currentTimeMillis() < holdEnd && eyeEpoch.get() == epoch) {
       long slice = Math.min(QR_RECLAIM_MS, holdEnd - System.currentTimeMillis());
       if (slice <= 0) break;
       sleepWhileEpoch(epoch, slice);
       if (eyeEpoch.get() != epoch) break;
       if (System.currentTimeMillis() >= holdEnd) break;
-      // stopExpress nhả eye-all → master.policy phát w_basic ngay; chỉ dùng khi không giữ được session.
+      // Không spam stopExpress — master.policy sẽ phát w_basic → mắt chớp giật.
+      // Mất hold thì xin lại session HIGH; chỉ stopExpress thưa khi thật sự cần.
       if (!isEyeHoldActive()) {
-        try {
-          ExpressApi.get().stopExpress();
-        } catch (Exception ignored) {
+        holdMiss++;
+        acquireEyeHold(epoch);
+        if (holdMiss == 1 || holdMiss % 8 == 0) {
+          try {
+            ExpressApi.get().stopExpress();
+          } catch (Exception ignored) {
+          }
         }
+      } else {
+        holdMiss = 0;
       }
       if (eyeEpoch.get() != epoch) break;
       // Vẽ im (không spam log mỗi 400ms).
@@ -620,14 +706,22 @@ public class ActivationEyeDisplay {
         }
         acquireEyeHold(epoch);
         showBitmapOnBothEyesNoSleep(frame);
+        int wifiHoldMiss = 0;
         while (eyeEpoch.get() == epoch) {
           sleepWhileEpoch(epoch, QR_RECLAIM_MS);
           if (eyeEpoch.get() != epoch) break;
           if (!isEyeHoldActive()) {
-            try {
-              ExpressApi.get().stopExpress();
-            } catch (Exception ignored) {
+            wifiHoldMiss++;
+            acquireEyeHold(epoch);
+            // Tránh stopExpress mỗi 400ms → xung đột w_basic / mắt giật.
+            if (wifiHoldMiss == 1 || wifiHoldMiss % 8 == 0) {
+              try {
+                ExpressApi.get().stopExpress();
+              } catch (Exception ignored) {
+              }
             }
+          } else {
+            wifiHoldMiss = 0;
           }
           synchronized (WIFI_ICON_LOCK) {
             if (eyeEpoch.get() != epoch) break;
@@ -1371,7 +1465,7 @@ public class ActivationEyeDisplay {
 
   /**
    * Biểu cảm mắt theo emotion LLM (1 lần, không loop).
-   * Bỏ qua nếu QR / đang phát nhạc.
+   * Bỏ qua nếu QR / đang phát nhạc / cùng tên vừa phát / express đang in-flight.
    */
   public static void playLlmEmotionEyes(String expressName) {
     if (expressName == null || expressName.trim().isEmpty()) return;
@@ -1380,10 +1474,23 @@ public class ActivationEyeDisplay {
       return;
     }
     final String name = expressName.trim();
+    long now = System.currentTimeMillis();
+    if (name.equalsIgnoreCase(lastExpressName) && now - lastExpressAtMs < EMOTION_DEBOUNCE_MS) {
+      Log.d(TAG, "playLlmEmotionEyes debounced \"" + name + "\"");
+      return;
+    }
+    if (expressInFlight.get() && now - lastExpressAtMs < EMOTION_DEBOUNCE_MS) {
+      Log.d(TAG, "playLlmEmotionEyes skip – express in-flight");
+      return;
+    }
+    if (!tryBeginExpress("emotion:" + name)) {
+      return;
+    }
     new Thread(() -> {
       try {
         if (qrShowing.get() || musicExpressActive.get()) return;
         ExpressApi api = ExpressApi.get();
+        softStopExpress(api);
         api.doExpress(name, 1, Priority.HIGH, new AnimationListener() {
           @Override public void onAnimationStart() {
           }
@@ -1394,9 +1501,18 @@ public class ActivationEyeDisplay {
           @Override public void onAnimationRepeat(int loopNumber) {
           }
         });
+        markExpressFired(name);
+        // Giữ gate thêm chút để sticky settle — tránh activate chồng ngay sau.
+        try {
+          Thread.sleep(120);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
         Log.i(TAG, "LLM emotion eyes → " + name);
       } catch (Exception e) {
         Log.w(TAG, "playLlmEmotionEyes " + name + ": " + e.getMessage());
+      } finally {
+        endExpress();
       }
     }, "LlmEmotionEyes").start();
   }
@@ -1429,9 +1545,12 @@ public class ActivationEyeDisplay {
     ExpressApi api = ExpressApi.get();
     for (String name : RESTORE_EYE_EXPRESS) {
       try {
+        softStopExpress(api);
         CountDownLatch done = new CountDownLatch(1);
+        final AtomicBoolean started = new AtomicBoolean(false);
         api.doExpress(name, 1, Priority.HIGH, new AnimationListener() {
           @Override public void onAnimationStart() {
+            started.set(true);
           }
 
           @Override public void onAnimationEnd(int i) {
@@ -1441,7 +1560,8 @@ public class ActivationEyeDisplay {
           @Override public void onAnimationRepeat(int loopNumber) {
           }
         });
-        if (done.await(2, TimeUnit.SECONDS)) {
+        markExpressFired(name);
+        if (done.await(2, TimeUnit.SECONDS) || started.get()) {
           Log.i(TAG, "Restore mắt OK express=" + name);
           return;
         }
@@ -1473,6 +1593,7 @@ public class ActivationEyeDisplay {
     ExpressApi api = ExpressApi.get();
     for (String name : LISTEN_READY_SMILE) {
       try {
+        softStopExpress(api);
         CountDownLatch done = new CountDownLatch(1);
         api.doExpress(name, 1, Priority.HIGH, new AnimationListener() {
           @Override public void onAnimationStart() {
@@ -1485,11 +1606,12 @@ public class ActivationEyeDisplay {
           @Override public void onAnimationRepeat(int loopNumber) {
           }
         });
+        markExpressFired(name);
         if (done.await(400, TimeUnit.MILLISECONDS)) {
           Log.i(TAG, "RestoreFast OK express=" + name);
           return;
         }
-        // Timeout: express có thể vẫn đang chạy — coi như OK, không thử hết list (tránh chậm)
+        // Timeout: express có thể vẫn đang chạy — coi như OK, không thử hết list (tránh Forbidden spam)
         Log.i(TAG, "RestoreFast fire express=" + name + " (no wait)");
         return;
       } catch (InterruptedException e) {

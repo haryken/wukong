@@ -60,6 +60,11 @@ public class SpeechApplication extends AbstractSpeechApplication {
 
   @Override public void onCreate() {
     super.onCreate();
+    try {
+      com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.INSTANCE.init(this);
+    } catch (Throwable t) {
+      Log.w(TAG_APP, "SystemSound onCreate: " + t.getMessage());
+    }
     tryInitUbtMiniSdkLikeOuterDemo(this);
     logSauronTakePicAvailability();
     MiniRobotActionInvoker.initApplicationContext(this);

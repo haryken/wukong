@@ -48,7 +48,8 @@ object SelfControlStore {
 
     fun setCustomMac(mac: String) {
         val n = SelfControlPresets.normalizeMac(mac)
-        sp().edit().putString("custom_mac", n).apply()
+        // commit() — generate_code đọc MAC ngay sau Save (apply() có thể chưa flush)
+        sp().edit().putString("custom_mac", n).commit()
     }
 
     fun getStudentName(): String = prefs?.getString("student_name", "") ?: ""
@@ -79,6 +80,30 @@ object SelfControlStore {
     fun setTunnelRelayUrl(url: String) {
         sp().edit().putString("tunnel_relay_url", url.trim()).apply()
         Log.i(TAG, "tunnel_relay_url=${url.trim()}")
+    }
+
+    /** zh | en | vi — âm thanh hệ thống lúc bật/tắt nguồn. */
+    fun getSystemSoundLang(): String =
+        prefs?.getString("system_sound_lang", "zh")?.trim()?.lowercase().orEmpty().ifBlank { "zh" }
+
+    fun setSystemSoundLang(lang: String) {
+        sp().edit().putString("system_sound_lang", lang.trim().lowercase()).apply()
+    }
+
+    /** Khơi gợi khi im lặng (Xiaozhi + Direct AI). Mặc định bật, 30 giây. */
+    fun isIdleNudgeEnabled(): Boolean = prefs?.getBoolean("idle_nudge_enabled", true) ?: true
+
+    fun setIdleNudgeEnabled(on: Boolean) {
+        sp().edit().putBoolean("idle_nudge_enabled", on).apply()
+    }
+
+    fun getIdleNudgeSec(): Int {
+        val s = prefs?.getInt("idle_nudge_sec", 30) ?: 30
+        return s.coerceIn(10, 180)
+    }
+
+    fun setIdleNudgeSec(sec: Int) {
+        sp().edit().putInt("idle_nudge_sec", sec.coerceIn(10, 180)).apply()
     }
 
     fun normalizeMusicServerUrl(url: String): String {
@@ -421,10 +446,14 @@ object SelfControlStore {
         val macNorm = SelfControlPresets.normalizeMac(rawCustom)
         when {
             newIdx == SelfControlPresets.MANUAL_CUSTOM_MAC_IDX -> {
-                if (!SelfControlPresets.isValidMac(macNorm)) {
+                // Cho phép xóa MAC (trống) — UI sẽ tạo MAC mới rồi lưu lại
+                if (macNorm.isEmpty()) {
+                    setCustomMac("")
+                } else if (!SelfControlPresets.isValidMac(macNorm)) {
                     return SaveResult(false, false, "Invalid MAC")
+                } else {
+                    setCustomMac(macNorm)
                 }
-                setCustomMac(macNorm)
             }
             newIdx == 0 -> {
                 // Tự cấu hình: để trống = chip. Bỏ MAC pool khóa cũ nếu còn sót.

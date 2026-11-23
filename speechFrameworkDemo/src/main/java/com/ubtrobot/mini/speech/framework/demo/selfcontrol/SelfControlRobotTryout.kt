@@ -86,6 +86,15 @@ object SelfControlRobotTryout {
             return JSONObject().put("success", false).put("error", "missing name")
         }
         return try {
+            // SHUT_DOWN: đừng beginTryoutSfxMute — mute MUSIC làm mất TTS “Tạm biệt”.
+            if (MiniRobotActionInvoker.isShutDownSkillName(n)) {
+                MiniRobotActionInvoker.invokeShutDownSkill()
+                return JSONObject()
+                    .put("success", true)
+                    .put("name", n)
+                    .put("type", "shutdown")
+                    .put("overlay", true)
+            }
             MiniRobotActionInvoker.suppressLlmEmotionForRobotAction(25_000L)
             if (AlphaMiniRomDanceSkills.isRomDanceSkillName(n)) {
                 val ok = MiniRobotActionInvoker.startSkillByNameForTryout(n, danceMusic)

@@ -34,6 +34,8 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- Cập nhật APK từ web :8080 (GitHub / upload) -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
   <application
       android:usesCleartextTraffic="true"
@@ -83,6 +85,18 @@
       </intent-filter>
     </receiver>
 
+    <!-- Nút nguồn / ROM shutdown → đọc tạm biệt vi/en nếu kịp. -->
+    <receiver
+        android:name=".ShutdownSoundReceiver"
+        android:directBootAware="true"
+        android:enabled="true"
+        android:exported="true">
+      <intent-filter android:priority="999">
+        <action android:name="android.intent.action.ACTION_SHUTDOWN" />
+        <action android:name="android.intent.action.QUICKBOOT_POWEROFF" />
+      </intent-filter>
+    </receiver>
+
     <!-- Giữ process — notification thấp, không cần mở MainActivity. -->
     <service
         android:name=".SpeechKeepAliveService"
@@ -90,6 +104,16 @@
         android:exported="false" />
 
     <service android:name="org.eclipse.paho.android.service.MqttService" />
+
+    <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+      <meta-data
+          android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/file_paths" />
+    </provider>
   </application>
 
 </manifest>

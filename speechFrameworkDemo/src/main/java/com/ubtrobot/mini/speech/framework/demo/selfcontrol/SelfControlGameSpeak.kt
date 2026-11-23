@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.util.Log
+import com.ubtrobot.mini.speech.framework.demo.DemoSpeech
+import com.ubtrobot.mini.speech.framework.demo.IdleAmbientSkillScheduler
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
@@ -12,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Bình luận game (web /games/) → Google Translate TTS → loa robot.
- * Giống wired drainChessSpeak: đang đọc thì chỉ giữ câu mới nhất chờ đọc tiếp.
+ * Giống WireOS wired drainChessSpeak: đang đọc thì chỉ giữ câu mới nhất chờ đọc tiếp.
  */
 object SelfControlGameSpeak {
     private const val TAG = "SelfControlGameSpeak"
@@ -25,9 +27,22 @@ object SelfControlGameSpeak {
     private var pending: Pair<String, String>? = null
     private var worker: Thread? = null
     @Volatile private var appContext: Context? = null
+    @Volatile private var speaking = false
 
     fun init(context: Context) {
         appContext = context.applicationContext
+    }
+
+    /** Đang phát bình luận game — mic AI nên bỏ qua echo. */
+    @JvmStatic
+    fun isSpeaking(): Boolean = speaking
+
+    /** Hủy câu đang chờ (vd. câu chào boot còn trong queue khi tắt nguồn). */
+    @JvmStatic
+    fun clearPending() {
+        synchronized(lock) {
+            pending = null
+        }
     }
 
     fun speak(text: String?, lang: String?): JSONObject {
@@ -36,6 +51,16 @@ object SelfControlGameSpeak {
             return JSONObject().put("success", false).put("error", "missing text")
         }
         val l = lang?.trim()?.takeIf { it in LANGS } ?: "vi"
+        // Tạm dừng TTS AI / nhạc để bình luận nghe rõ trên loa robot (như WireOS).
+        try {
+            DemoSpeech.pausePlaybackForGameSpeak()
+        } catch (e: Exception) {
+            Log.w(TAG, "pause AI: ${e.message}")
+        }
+        try {
+            IdleAmbientSkillScheduler.noteCommunicating()
+        } catch (_: Throwable) {
+        }
         synchronized(lock) {
             pending = t to l
             if (worker == null) {
@@ -43,6 +68,42 @@ object SelfControlGameSpeak {
             }
         }
         return JSONObject().put("success", true).put("queued", true).put("lang", l)
+    }
+
+    /**
+     * Xóa queue cũ, đọc [text] xong mới return (tắt nguồn cần chờ TTS trước skill ROM).
+     * Timeout tối đa ~20s.
+     */
+    @JvmStatic
+    fun speakBlocking(text: String?, lang: String?, timeoutMs: Long = 20_000L): Boolean {
+        val t = text?.trim().orEmpty().take(MAX_TEXT)
+        if (t.isEmpty()) return false
+        val l = lang?.trim()?.takeIf { it in LANGS } ?: "vi"
+        clearPending()
+        val done = CountDownLatch(1)
+        val ok = booleanArrayOf(false)
+        Thread({
+            try {
+                try {
+                    DemoSpeech.pausePlaybackForGameSpeak()
+                } catch (_: Exception) {
+                }
+                speaking = true
+                play(t, l)
+                ok[0] = true
+            } catch (e: Exception) {
+                Log.w(TAG, "speakBlocking: ${e.message}")
+            } finally {
+                speaking = false
+                done.countDown()
+            }
+        }, "GameSpeakBlock").start()
+        return try {
+            done.await(timeoutMs.coerceAtLeast(1_000L), TimeUnit.MILLISECONDS) && ok[0]
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     }
 
     private fun drain() {
@@ -53,14 +114,18 @@ object SelfControlGameSpeak {
                 if (p == null) worker = null
                 p
             } ?: return
+            speaking = true
             try {
                 play(job.first, job.second)
             } catch (e: Exception) {
                 Log.w(TAG, "play: ${e.message}")
+            } finally {
+                speaking = false
             }
             try {
                 Thread.sleep(150)
             } catch (_: InterruptedException) {
+                speaking = false
                 return
             }
         }
@@ -70,6 +135,10 @@ object SelfControlGameSpeak {
         val ctx = appContext ?: return
         val files = splitChunks(text).mapIndexedNotNull { i, chunk ->
             download(chunk, lang, File(ctx.cacheDir, "game_tts_$i.mp3"))
+        }
+        if (files.isEmpty()) {
+            Log.w(TAG, "không tải được TTS [$lang]: ${text.take(60)}")
+            return
         }
         Log.i(TAG, "đọc [$lang] ${files.size} đoạn: ${text.take(80)}")
         for (f in files) playFile(f)

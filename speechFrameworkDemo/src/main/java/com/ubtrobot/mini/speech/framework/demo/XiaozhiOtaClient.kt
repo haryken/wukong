@@ -24,14 +24,15 @@ enum class XiaozhiActivateResult {
 class XiaozhiOtaClient(
     private val context: Context,
     private val deviceId: String,
-    private val clientId: String
+    private val clientId: String,
+    httpClient: OkHttpClient? = null
 ) {
 
     companion object {
         private const val TAG = "XiaozhiOtaClient"
     }
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = httpClient ?: OkHttpClient.Builder()
         .dns(XiaozhiDns)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

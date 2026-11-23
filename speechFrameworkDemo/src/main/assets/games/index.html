@@ -89,8 +89,8 @@
 </head>
 
 <body>
-    <header class="games-topbar">
-        <a class="games-home-link" href="/">← Self-Control</a>
+    <header class="games-topbar" id="gamesTopbar">
+        <a class="games-home-link" id="gamesHomeLink" href="/">← Self-Control</a>
         <label class="ui-lang-wrap" for="uiLangSelect">
             <span class="ui-lang-label" data-i18n="lang.label">Ngôn ngữ</span>
             <select id="uiLangSelect" aria-label="Language">
@@ -101,6 +101,18 @@
             </select>
         </label>
     </header>
+    <script>
+        (function () {
+            try {
+                var q = new URLSearchParams(location.search || '');
+                if (q.get('embed') === '1' || (window.parent && window.parent !== window)) {
+                    document.documentElement.classList.add('games-embedded');
+                    var link = document.getElementById('gamesHomeLink');
+                    if (link) link.style.display = 'none';
+                }
+            } catch (e) { /* ignore */ }
+        })();
+    </script>
 
     <div id="games" class="container mod-section tab-content active">
         <h2 id="gamesHeading" data-i18n="games.title_lobby">🎮 Trò chơi</h2>

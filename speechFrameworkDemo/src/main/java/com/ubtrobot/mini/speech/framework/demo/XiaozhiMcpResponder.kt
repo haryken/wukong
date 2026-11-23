@@ -111,7 +111,7 @@ object XiaozhiMcpResponder {
                     respondInitialize(protocol, effectiveSession, idNum, params)
                 }
                 "tools/list" -> {
-                    val tools = alphaMiniMcpTools()
+                    val tools = listTools()
                     val result = JSONObject().put("tools", tools)
                     sendRpcResult(protocol, sessionId, idNum, result)
                     Log.i(TAG, "mcp: đã trả tools/list (${tools.length()} tools) id=$idNum")
@@ -119,92 +119,9 @@ object XiaozhiMcpResponder {
                 "tools/call" -> {
                     val params = rpc.optJSONObject("params")
                     val nm = params?.optString("name", "") ?: ""
+                    val arguments = params?.optJSONObject("arguments")
                     Log.i(TAG, "mcp tools/call (trước xử lý) name=\"$nm\"")
-                    MiniRobotActionInvoker.noteMcpToolInvoked(nm)
-                    val toolResultStr: String = when {
-                        nm.equals("self.camera.take_photo", ignoreCase = true) -> {
-                            val arguments = params?.optJSONObject("arguments")
-                            val question = arguments?.optString("question", "")?.trim().orEmpty()
-                                .ifEmpty { "Hãy mô tả ảnh chụp từ robot." }
-                            val pair = withContext(Dispatchers.IO) {
-                                MiniRobotActionInvoker.takePhotoAndExplainVision(question)
-                            }
-                            toolCallResultBody(pair.first, pair.second)
-                        }
-                        nm.equals("self.otto.get_student_info", ignoreCase = true)
-                            || nm.equals("self.mini.get_student_info", ignoreCase = true) -> {
-                            toolCallResultBody(true, DemoSpeech.selfControlGetStudentInfoJson())
-                        }
-                        nm.equals("self.otto.show_config_page", ignoreCase = true)
-                            || nm.equals("self.mini.show_config_page", ignoreCase = true) -> {
-                            val msg = withContext(Dispatchers.IO) {
-                                DemoSpeech.selfControlShowConfigPage()
-                            }
-                            toolCallResultBody(true, msg)
-                        }
-                        nm.equals("self.otto.hide_config_page", ignoreCase = true)
-                            || nm.equals("self.mini.hide_config_page", ignoreCase = true)
-                            || nm.equals("self.otto.dismiss_qr", ignoreCase = true)
-                            || nm.equals("self.mini.dismiss_qr", ignoreCase = true) -> {
-                            val msg = withContext(Dispatchers.IO) {
-                                DemoSpeech.selfControlHideConfigPage()
-                            }
-                            toolCallResultBody(true, msg)
-                        }
-                        nm.equals("self.otto.set_course", ignoreCase = true)
-                            || nm.equals("self.mini.set_course", ignoreCase = true) -> {
-                            val arguments = params?.optJSONObject("arguments")
-                            val idx = arguments?.optInt("course_idx", -1) ?: -1
-                            val mac = arguments?.optString("custom_mac", "")?.trim().orEmpty()
-                            if (idx !in 0..7) {
-                                toolCallResultBody(false, "course_idx must be 0..7")
-                            } else {
-                                val r = DemoSpeech.selfControlSetCourse(idx, mac.ifEmpty { null })
-                                toolCallResultBody(true, r)
-                            }
-                        }
-                        nm.equals("self.otto.shift_unit", ignoreCase = true)
-                            || nm.equals("self.mini.shift_unit", ignoreCase = true)
-                            || nm.equals("self.otto.next_unit", ignoreCase = true)
-                            || nm.equals("self.mini.next_unit", ignoreCase = true)
-                            || nm.equals("self.otto.prev_unit", ignoreCase = true)
-                            || nm.equals("self.mini.prev_unit", ignoreCase = true) -> {
-                            val arguments = params?.optJSONObject("arguments")
-                            val dir = when {
-                                nm.contains("next_unit", ignoreCase = true) -> "next"
-                                nm.contains("prev_unit", ignoreCase = true) -> "prev"
-                                else -> arguments?.optString("direction", "next")?.trim().orEmpty()
-                                    .ifEmpty { "next" }
-                            }
-                            val r = DemoSpeech.selfControlShiftUnit(dir)
-                            // Text ngắn để TTS đọc tên unit, không dump JSON.
-                            val jo = org.json.JSONObject(r)
-                            val msg = jo.optString("message", r)
-                            toolCallResultBody(jo.optBoolean("success", false), msg)
-                        }
-                        nm.equals("self.otto.music.play", ignoreCase = true) -> {
-                            val arguments = params?.optJSONObject("arguments")
-                            val query = arguments?.optString("query", "")?.trim().orEmpty()
-                            val r = OttoMusicPlayer.playFirstSearchResult(query)
-                            val jo = org.json.JSONObject(r)
-                            toolCallResultBody(jo.optBoolean("success", false), r)
-                        }
-                        nm.equals("self.otto.music.stop", ignoreCase = true) -> {
-                            OttoMusicPlayer.stop()
-                            toolCallResultBody(true, "ok")
-                        }
-                        nm.startsWith("self.", ignoreCase = true)
-                            && nm.endsWith(".summarize", ignoreCase = true) -> {
-                            val gid = nm.substring("self.".length, nm.length - ".summarize".length)
-                            val wanted = if (gid.equals("game", ignoreCase = true)) null else gid
-                            val r = SelfControlGameContext.summarizeForXiaozhi(wanted)
-                            toolCallResultBody(r.first, r.second)
-                        }
-                        else -> {
-                            MiniRobotActionInvoker.dispatchFromXiaozhiJson(root)
-                            toolCallResultBody(true, "ok")
-                        }
-                    }
+                    val toolResultStr = executeToolCall(nm, arguments)
                     sendRpcResult(protocol, sessionId, idNum, JSONObject(toolResultStr))
                     Log.i(TAG, "mcp: đã trả tools/call id=$idNum")
                 }
@@ -220,6 +137,122 @@ object XiaozhiMcpResponder {
             } catch (ignored: Exception) { }
         }
     }
+
+    /** Danh sách tool Self-Control / Otto (MCP tools/list + Direct AI). */
+    @JvmStatic
+    fun listTools(): JSONArray = alphaMiniMcpTools()
+
+    /**
+     * Chạy một tools/call — dùng chung Xiaozhi MCP và Direct AI.
+     * Trả JSON MCP result body: `{ content:[{type,text}], isError }`.
+     */
+    @JvmStatic
+    suspend fun executeToolCall(name: String, arguments: JSONObject?): String {
+        val nm = name.trim()
+        MiniRobotActionInvoker.noteMcpToolInvoked(nm)
+        return when {
+            nm.equals("self.camera.take_photo", ignoreCase = true) -> {
+                val question = arguments?.optString("question", "")?.trim().orEmpty()
+                    .ifEmpty { "Hãy mô tả ảnh chụp từ robot." }
+                val pair = withContext(Dispatchers.IO) {
+                    MiniRobotActionInvoker.takePhotoAndExplainVision(question)
+                }
+                toolCallResultBody(pair.first, pair.second)
+            }
+            nm.equals("self.otto.get_student_info", ignoreCase = true)
+                || nm.equals("self.mini.get_student_info", ignoreCase = true) -> {
+                toolCallResultBody(true, DemoSpeech.selfControlGetStudentInfoJson())
+            }
+            nm.equals("self.otto.show_config_page", ignoreCase = true)
+                || nm.equals("self.mini.show_config_page", ignoreCase = true) -> {
+                val msg = withContext(Dispatchers.IO) {
+                    DemoSpeech.selfControlShowConfigPage()
+                }
+                toolCallResultBody(true, msg)
+            }
+            nm.equals("self.otto.hide_config_page", ignoreCase = true)
+                || nm.equals("self.mini.hide_config_page", ignoreCase = true)
+                || nm.equals("self.otto.dismiss_qr", ignoreCase = true)
+                || nm.equals("self.mini.dismiss_qr", ignoreCase = true) -> {
+                val msg = withContext(Dispatchers.IO) {
+                    DemoSpeech.selfControlHideConfigPage()
+                }
+                toolCallResultBody(true, msg)
+            }
+            nm.equals("self.otto.set_course", ignoreCase = true)
+                || nm.equals("self.mini.set_course", ignoreCase = true) -> {
+                val idx = arguments?.optInt("course_idx", -1) ?: -1
+                val mac = arguments?.optString("custom_mac", "")?.trim().orEmpty()
+                if (idx !in 0..7) {
+                    toolCallResultBody(false, "course_idx must be 0..7")
+                } else {
+                    val r = DemoSpeech.selfControlSetCourse(idx, mac.ifEmpty { null })
+                    toolCallResultBody(true, r)
+                }
+            }
+            nm.equals("self.otto.shift_unit", ignoreCase = true)
+                || nm.equals("self.mini.shift_unit", ignoreCase = true)
+                || nm.equals("self.otto.next_unit", ignoreCase = true)
+                || nm.equals("self.mini.next_unit", ignoreCase = true)
+                || nm.equals("self.otto.prev_unit", ignoreCase = true)
+                || nm.equals("self.mini.prev_unit", ignoreCase = true) -> {
+                val dir = when {
+                    nm.contains("next_unit", ignoreCase = true) -> "next"
+                    nm.contains("prev_unit", ignoreCase = true) -> "prev"
+                    else -> arguments?.optString("direction", "next")?.trim().orEmpty()
+                        .ifEmpty { "next" }
+                }
+                val r = DemoSpeech.selfControlShiftUnit(dir)
+                val jo = JSONObject(r)
+                val msg = jo.optString("message", r)
+                toolCallResultBody(jo.optBoolean("success", false), msg)
+            }
+            nm.equals("self.otto.music.play", ignoreCase = true) -> {
+                val query = arguments?.optString("query", "")?.trim().orEmpty()
+                val r = OttoMusicPlayer.playFirstSearchResult(query)
+                val jo = JSONObject(r)
+                toolCallResultBody(jo.optBoolean("success", false), r)
+            }
+            nm.equals("self.otto.music.stop", ignoreCase = true) -> {
+                OttoMusicPlayer.stop()
+                toolCallResultBody(true, "ok")
+            }
+            nm.equals("self.conversation.end", ignoreCase = true) -> {
+                toolCallResultBody(true, """{"ok":true,"end":true}""")
+            }
+            nm.equals("self.emotion.show", ignoreCase = true)
+                || nm.equals("self.emotion.set", ignoreCase = true) -> {
+                val emo = arguments?.optString("emotion", "")?.trim().orEmpty()
+                    .ifEmpty { arguments?.optString("name", "")?.trim().orEmpty() }
+                if (emo.isEmpty()) {
+                    toolCallResultBody(false, "missing emotion (e.g. happy, greeting, sad, thinking)")
+                } else {
+                    // force=true: vẫn đổi mắt dù vừa jump/dance suppress body emotion
+                    withContext(Dispatchers.Main) {
+                        MiniRobotActionInvoker.applyLlmEmotionFromServer(emo, true)
+                    }
+                    toolCallResultBody(true, """{"ok":true,"emotion":"$emo"}""")
+                }
+            }
+            nm.startsWith("self.", ignoreCase = true)
+                && nm.endsWith(".summarize", ignoreCase = true) -> {
+                val gid = nm.substring("self.".length, nm.length - ".summarize".length)
+                val wanted = if (gid.equals("game", ignoreCase = true)) null else gid
+                val r = SelfControlGameContext.summarizeForXiaozhi(wanted)
+                toolCallResultBody(r.first, r.second)
+            }
+            else -> {
+                // executeMcpTool tự post lên main (ActionApi / SkillApi).
+                MiniRobotActionInvoker.executeMcpTool(nm, arguments)
+                toolCallResultBody(true, "ok")
+            }
+        }
+    }
+
+    /** Blocking wrapper cho Direct AI (OkHttp callback thread). */
+    @JvmStatic
+    fun executeToolCallBlocking(name: String, arguments: JSONObject?): String =
+        kotlinx.coroutines.runBlocking { executeToolCall(name, arguments) }
 
     private fun toolDef(name: String, description: String): JSONObject =
         JSONObject().apply {
@@ -341,7 +374,8 @@ object XiaozhiMcpResponder {
                 toolDef(
                     "self.otto.show_config_page",
                     "Hiện mã QR trang cấu hình Self-Control trên mắt robot (60 giây). " +
-                        "Dùng khi nói 'mở cài đặt', 'mở trang cấu hình', 'hiện QR'. " +
+                        "CHỈ gọi khi người dùng nói rõ: mở cài đặt / mở trang cấu hình / hiện QR / show QR. " +
+                        "Không gọi khi chào hỏi, trò chuyện thường, hoặc không chắc ý định. " +
                         "Chỉ nói ngắn: 'Đã mở mã QR.' — tuyệt đối KHÔNG đọc URL, IP, đường dẫn, http, :8080."
                 )
             )
@@ -384,6 +418,47 @@ object XiaozhiMcpResponder {
                         "(caro, cờ vây, cờ đam, cờ lật, connect four, sudoku, 2048, uno, poker, xì dách, wordle…). " +
                         "Gọi khi người dùng hỏi về ván/game đang chơi mà không rõ là game gì, hoặc game không phải cờ vua/cờ tướng."
                 )
+            )
+            put(
+                toolDef(
+                    "self.conversation.end",
+                    "Gọi khi người dùng tạm biệt / thôi nói chuyện (bye, tạm biệt, đi ngủ). Nói lời chào ngắn rồi dừng nghe đến lần đánh thức tiếp."
+                )
+            )
+            put(toolDefEmotionShow())
+        }
+
+    private fun toolDefEmotionShow(): JSONObject =
+        JSONObject().apply {
+            put("name", "self.emotion.show")
+            put(
+                "description",
+                "Hiện biểu cảm mắt + động tác tay/thân giống Xiaozhi LLM emotion. " +
+                    "Gọi TRƯỚC mỗi câu trả lời thoại (không cần user yêu cầu). " +
+                    "emotion: happy, greeting, wave, funny, loving, hug, kissy, sad, crying, " +
+                    "angry, surprised, scared, thinking, confused, sleepy, cool, embarrassed, neutral, be_cute…"
+            )
+            put(
+                "inputSchema",
+                JSONObject().apply {
+                    put("type", "object")
+                    put(
+                        "properties",
+                        JSONObject().apply {
+                            put(
+                                "emotion",
+                                JSONObject().apply {
+                                    put("type", "string")
+                                    put(
+                                        "description",
+                                        "Tên emotion (happy / greeting / sad / thinking / …)."
+                                    )
+                                }
+                            )
+                        }
+                    )
+                    put("required", JSONArray().put("emotion"))
+                }
             )
         }
 

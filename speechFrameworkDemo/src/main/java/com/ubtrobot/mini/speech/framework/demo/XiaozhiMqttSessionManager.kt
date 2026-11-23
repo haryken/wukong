@@ -273,6 +273,9 @@ class XiaozhiMqttSessionManager(
     override fun isPlaybackOrGreetingActive(): Boolean =
         speaking || OttoMusicPlayer.isPlaying()
 
+    override fun isConversationActive(): Boolean =
+        speaking || protocol.isAudioChannelOpened() || wasWakeHandledRecently()
+
     override fun isAcceptingServerPcm(): Boolean =
         protocol.isAudioChannelOpened() && !OttoMusicPlayer.isPlaying()
 

@@ -28,6 +28,11 @@ interface XiaozhiSessionApi {
     fun wasWakeHandledRecently(): Boolean
     fun sendPcmFrameFromJava(frame: ByteArray)
     fun isAudioChannelOpened(): Boolean
+    /**
+     * Đang trong phiên giao tiếp (mic mở / chờ nói / TTS / chưa đóng sau chào).
+     * Idle ambient (fart/sneeze/ngồi nghỉ) phải tắt khi true.
+     */
+    fun isConversationActive(): Boolean
     fun recoverTalkAfterShowConfig()
     fun switchDeviceIdentity(deviceId: String, clientId: String): Boolean
     fun dispose()

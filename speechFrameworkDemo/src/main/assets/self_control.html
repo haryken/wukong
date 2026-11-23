@@ -3,8 +3,11 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-    <title>Mini Self Control</title>
+    <title>Cài đặt robot</title>
+    <link rel="icon" type="image/png" href="/mini-brand.png">
+    <link rel="apple-touch-icon" href="/mini-brand.png">
     <link rel="stylesheet" href="/self_control.css">
+    <link rel="stylesheet" href="/wireos_ai.css">
     <script src="/self_control_i18n.js"></script>
 </head>
 <body>
@@ -13,13 +16,15 @@
     <header class="site-header">
         <div class="header-brand-row">
             <div class="brand">
-                <div class="brand-mark" aria-hidden="true">🤖</div>
+                <img class="brand-logo" src="/mini-brand.png" width="44" height="44" alt="Mini" decoding="async">
             </div>
-            <button type="button" id="navBurger" class="nav-burger" aria-label="Menu" aria-expanded="false">
-                <span class="nav-burger-line"></span><span class="nav-burger-line"></span><span class="nav-burger-line"></span>
+            <button type="button" id="navBurger" class="nav-burger" aria-label="Mở menu" aria-expanded="false" aria-controls="navDrawer">
+                <span class="nav-burger-line" aria-hidden="true"></span>
+                <span class="nav-burger-line" aria-hidden="true"></span>
+                <span class="nav-burger-line" aria-hidden="true"></span>
             </button>
         </div>
-        <div class="header-title-row">
+        <div class="header-title-row wireos-header">
             <h1 data-i18n="header.title">Cài đặt robot</h1>
             <label class="ui-lang-wrap" for="uiLangSelect">
                 <span class="ui-lang-label" data-i18n="lang.label">Ngôn ngữ</span>
@@ -34,55 +39,77 @@
     </header>
 
     <div id="navBackdrop" class="nav-backdrop" hidden></div>
-    <aside id="navDrawer" class="nav-drawer" aria-hidden="true">
+    <aside id="navDrawer" class="nav-drawer" aria-hidden="true" aria-label="Navigation">
         <div class="nav-drawer-head">
             <div class="nav-drawer-brand">
-                <div class="brand-mark" style="width:40px;height:40px;font-size:18px">🤖</div>
+                <img class="brand-logo" src="/mini-brand.png" width="40" height="40" alt="Mini" decoding="async">
                 <div class="nav-drawer-hello">
                     <span class="nav-drawer-hello-sub">Xin chào!</span>
                     <span class="nav-drawer-hello-name">Mini</span>
                 </div>
             </div>
-            <button type="button" id="navDrawerClose" class="nav-drawer-close" aria-label="Close">&times;</button>
+            <button type="button" id="navDrawerClose" class="nav-drawer-close" aria-label="Đóng menu">&times;</button>
         </div>
-        <nav class="nav-drawer-list">
-            <button type="button" class="active" id="drawer_btn_botsettings" onclick="switchTab('botsettings')" data-i18n="nav.botsettings">Cài đặt bot</button>
-            <button type="button" id="drawer_btn_live" onclick="switchTab('live')" data-i18n="nav.live">Live</button>
-            <button type="button" id="drawer_btn_actions" onclick="switchTab('actions')" data-i18n="nav.actions">Hành động</button>
-            <button type="button" id="drawer_btn_express" onclick="switchTab('express')" data-i18n="nav.express">Biểu cảm</button>
-            <button type="button" id="drawer_btn_games" onclick="location.href='/games/'">🎮 Trò chơi</button>
-        </nav>
+        <nav id="navDrawerList" class="nav-drawer-list" aria-label="Sections"></nav>
     </aside>
 
-    <nav class="site-nav" aria-label="Sections">
-        <div class="tabs" role="tablist">
-            <button type="button" class="active" id="tab_btn_botsettings" onclick="switchTab('botsettings')" data-i18n="nav.botsettings">Cài đặt bot</button>
-            <button type="button" id="tab_btn_live" onclick="switchTab('live')" data-i18n="nav.live">Live</button>
-            <button type="button" id="tab_btn_actions" onclick="switchTab('actions')" data-i18n="nav.actions">Hành động</button>
-            <button type="button" id="tab_btn_express" onclick="switchTab('express')" data-i18n="nav.express">Biểu cảm</button>
-            <button type="button" id="tab_btn_games" onclick="location.href='/games/'">🎮 Trò chơi</button>
+    <!-- Desktop: SVG tabs như WireOS wired. Mobile: ẩn — dùng hamburger + drawer. -->
+    <nav class="site-nav" id="desktopMainNav" aria-label="Sections">
+        <div class="tabs" role="tablist" id="mainNavParent">
+            <button type="button" class="active" id="tab_btn_botsettings" data-tab="botsettings" onclick="switchTab('botsettings')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v2.2M12 19.8V22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2 12h2.2M19.8 12H22M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg></span>
+                <span class="nav-label" data-i18n="nav.botsettings">Cài đặt bot</span>
+            </button>
+            <button type="button" id="tab_btn_update" data-tab="update" onclick="switchTab('update'); loadAppUpdate()">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg></span>
+                <span class="nav-label" data-i18n="nav.update">Cập nhật OS</span>
+            </button>
+            <button type="button" id="tab_btn_ai" data-tab="ai" onclick="switchTab('ai')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span>
+                <span class="nav-label" data-i18n="nav.ai">AI giao tiếp</span>
+            </button>
+            <button type="button" id="tab_btn_live" data-tab="live" onclick="switchTab('live')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 12h4M8 10v4M15.5 11h.01M18.5 13h.01"/><path d="M7 7h10a4 4 0 0 1 3.6 5.7l-1.3 2.6A3 3 0 0 1 16.6 17H7.4a3 3 0 0 1-2.7-1.7L3.4 12.7A4 4 0 0 1 7 7z"/></svg></span>
+                <span class="nav-label" data-i18n="nav.live">Điều khiển</span>
+            </button>
+            <button type="button" id="tab_btn_actions" data-tab="actions" onclick="switchTab('actions')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2"/><path d="M12 7v5M10 22l2-8 2 8M8 12l4 1 4-1"/></svg></span>
+                <span class="nav-label" data-i18n="nav.actions">Hành động</span>
+            </button>
+            <button type="button" id="tab_btn_express" data-tab="express" onclick="switchTab('express')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="12" r="3"/><circle cx="16" cy="12" r="3"/><path d="M5 12h-1M20 12h-1"/></svg></span>
+                <span class="nav-label" data-i18n="nav.express">Biểu cảm</span>
+            </button>
+            <button type="button" id="tab_btn_games" data-tab="games" onclick="switchTab('games')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="20" height="10" rx="3"/><path d="M6 13h4M8 11v4M15.5 12h.01M18.5 14h.01"/></svg></span>
+                <span class="nav-label" data-i18n="nav.games">Trò chơi</span>
+            </button>
+            <button type="button" id="tab_btn_about" data-tab="about" onclick="switchTab('about')">
+                <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 10v7M12 7h.01"/></svg></span>
+                <span class="nav-label" data-i18n="nav.about">Giới thiệu</span>
+            </button>
         </div>
     </nav>
 
+    <div class="wireos-content-card">
     <div class="tab-panel active" id="tab_botsettings">
         <h2 data-i18n="bot.h2">Cài đặt bot</h2>
-        <p class="bot-intro" data-i18n="bot.intro">Chọn một mục bên dưới.</p>
-        <div class="active-lesson" id="active_lesson">Đang học: …</div>
         <div class="pair-box" id="pair_box" style="display:none"></div>
 
-        <div id="bot_back_wrap" style="display:none;text-align:left">
+        <div id="bot_back_wrap" style="display:none;text-align:center">
             <button type="button" class="bot-back" onclick="hideBotSections()" data-i18n="bot.back">← Quay lại</button>
         </div>
 
         <div class="bot-nav" id="bot_nav_grid">
-            <button type="button" class="bot-nav-item" data-section="bot-student" onclick="showBotSection('bot-student')"><span class="bot-ico">👤</span><span data-i18n="bot.student">Học viên</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-course" onclick="showBotSection('bot-course')"><span class="bot-ico">📚</span><span data-i18n="bot.course">Cấp độ học</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-mac" onclick="showBotSection('bot-mac')"><span class="bot-ico">🔑</span><span data-i18n="bot.mac">MAC / Device-Id</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-voice" onclick="showBotSection('bot-voice')"><span class="bot-ico">🗣️</span><span data-i18n="bot.voice">Giọng</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-unit" onclick="showBotSection('bot-unit')"><span class="bot-ico">📖</span><span data-i18n="bot.unit">Unit</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-music" onclick="showBotSection('bot-music')"><span class="bot-ico">🎵</span><span data-i18n="bot.music">Server nhạc</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-wake" onclick="showBotSection('bot-wake'); loadWakeEngine()"><span class="bot-ico">🎙️</span><span>Đánh thức</span></button>
-            <button type="button" class="bot-nav-item" data-section="bot-dns" onclick="showBotSection('bot-dns'); loadXiaozhiDns()"><span class="bot-ico">🌐</span><span>DNS Xiaozhi</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-student" onclick="showBotSection('bot-student')"><span class="bot-ico" aria-hidden="true">👤</span><span data-i18n="bot.student">Học viên</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-mac" onclick="showBotSection('bot-mac')"><span class="bot-ico" aria-hidden="true">🔑</span><span data-i18n="bot.mac">MAC / Device-Id</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-voice" onclick="showBotSection('bot-voice')"><span class="bot-ico" aria-hidden="true">🗣</span><span data-i18n="bot.voice">Giọng</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-unit" onclick="showBotSection('bot-unit')"><span class="bot-ico" aria-hidden="true">📖</span><span data-i18n="bot.unit">Unit</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-music" onclick="showBotSection('bot-music')"><span class="bot-ico" aria-hidden="true">🎵</span><span data-i18n="bot.music">Server nhạc</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-syslang" onclick="showBotSection('bot-syslang'); loadSystemSound()"><span class="bot-ico" aria-hidden="true">🔊</span><span data-i18n="bot.syslang">Âm thanh hệ thống</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-nudge" onclick="showBotSection('bot-nudge'); loadIdleNudge()"><span class="bot-ico" aria-hidden="true">💬</span><span data-i18n="bot.nudge">Khơi gợi im lặng</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-wake" onclick="showBotSection('bot-wake'); loadWakeEngine()"><span class="bot-ico" aria-hidden="true">🎛</span><span>Đánh thức</span></button>
+            <button type="button" class="bot-nav-item" data-section="bot-dns" onclick="showBotSection('bot-dns'); loadXiaozhiDns()"><span class="bot-ico" aria-hidden="true">🌐</span><span>DNS Xiaozhi</span></button>
         </div>
         <hr class="smallhr">
 
@@ -93,16 +120,6 @@
             <button class="btn btn-dismiss-qr" id="btn_dismiss_qr" onclick="dismissQr()" data-i18n="bot.qr">📴 Tắt mã QR</button>
             <button class="btn btn-save" id="btn_save" onclick="saveConfig()" data-i18n="bot.save">💾 Lưu cấu hình</button>
             <div class="status" id="status"></div>
-        </div>
-
-        <div id="bot-course" class="bot-section">
-            <h3>📚 <span data-i18n="bot.course">Cấp độ học</span></h3>
-            <div id="course_list"></div>
-            <div id="sub_card" style="display:none;margin-top:12px">
-                <h4 id="sub_card_title">📗 Sách / cấp độ con</h4>
-                <div id="sub_list"></div>
-            </div>
-            <button class="btn btn-save" onclick="saveConfig()" data-i18n="bot.save">💾 Lưu cấu hình</button>
         </div>
 
         <div id="bot-mac" class="bot-section">
@@ -136,6 +153,440 @@
             <input type="text" id="music_server_url" placeholder="https://youtube.kytuoi.com" autocomplete="off" spellcheck="false">
             <button type="button" class="btn btn-settings-save" id="btn_save_music" onclick="saveMusicServer()">💾 Lưu server nhạc</button>
             <button type="button" class="btn btn-dismiss-qr" style="margin-top:8px" onclick="resetMusicServer()">↺ Về mặc định</button>
+        </div>
+
+        <div id="bot-syslang" class="bot-section">
+            <h3>🔊 <span data-i18n="bot.syslang">Âm thanh hệ thống</span></h3>
+            <div class="help-box"><strong data-i18n="common.howto">Cách dùng</strong>
+                <ol>
+                    <li data-i18n="syslang.help1">Chọn ngôn ngữ cho tiếng bật/tắt nguồn (ROM gốc thường tiếng Trung).</li>
+                    <li data-i18n="syslang.help2">VI/EN: mute kênh nhạc (bootaudio/bootspeak Trung) rồi đọc TTS thay. Tiếng Trung phát trước khi app kịp chạy có thể còn sót rất ngắn. ZH: giữ ROM.</li>
+                </ol>
+            </div>
+            <div id="syslangStatus" class="faces-status" style="margin-bottom:10px;"></div>
+            <div class="wake-radio-list" role="radiogroup" aria-label="System sound language">
+                <label class="wake-radio"><input type="radio" name="sys_sound_lang" value="vi"> <span data-i18n="syslang.vi">Tiếng Việt</span></label>
+                <label class="wake-radio"><input type="radio" name="sys_sound_lang" value="en"> <span data-i18n="syslang.en">English</span></label>
+                <label class="wake-radio"><input type="radio" name="sys_sound_lang" value="zh" checked> <span data-i18n="syslang.zh">中文 (ROM gốc)</span></label>
+            </div>
+            <button type="button" class="btn btn-settings-save" id="btn_save_syslang" onclick="saveSystemSound()">💾 <span data-i18n="bot.save">Lưu</span></button>
+        </div>
+
+        <div id="bot-nudge" class="bot-section">
+            <h3>💬 <span data-i18n="bot.nudge">Khơi gợi im lặng</span></h3>
+            <div class="help-box"><strong data-i18n="common.howto">Cách dùng</strong>
+                <ol>
+                    <li data-i18n="nudge.help1">Đang chat mà bạn im quá lâu, robot tự gửi “hãy khơi gợi” (Xiaozhi + Direct AI).</li>
+                    <li data-i18n="nudge.help2">Có thể tắt hẳn, hoặc chỉnh mốc thời gian (10–180 giây). Mặc định: bật, 30 giây.</li>
+                </ol>
+            </div>
+            <div id="nudgeStatus" class="faces-status" style="margin-bottom:10px;"></div>
+            <div class="wake-radio-list" role="radiogroup" aria-label="Idle nudge">
+                <label class="wake-radio"><input type="radio" name="idle_nudge_on" value="1" checked> <span data-i18n="nudge.on">Bật — tự khơi gợi khi im</span></label>
+                <label class="wake-radio"><input type="radio" name="idle_nudge_on" value="0"> <span data-i18n="nudge.off">Tắt — không tự khơi gợi</span></label>
+            </div>
+            <div id="nudgeEveryWrap" style="margin-top:14px;">
+                <label for="idle_nudge_sec" data-i18n="nudge.every_lbl">Im bao lâu thì khơi gợi (giây)</label>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;">
+                    <input type="range" id="idle_nudge_sec" min="10" max="180" step="5" value="30" style="flex:1;min-width:140px;" oninput="document.getElementById('idle_nudge_sec_val').textContent=this.value">
+                    <strong id="idle_nudge_sec_val">30</strong><span data-i18n="nudge.sec">giây</span>
+                </div>
+            </div>
+            <button type="button" class="btn btn-settings-save" id="btn_save_nudge" style="margin-top:14px;" onclick="saveIdleNudge()">💾 <span data-i18n="bot.save">Lưu</span></button>
+        </div>
+
+        <!-- AI panel relocated to #tab_ai on boot (giữ id bot-ai cho JS cũ) -->
+        <div id="bot-ai" class="bot-section" data-home="ai">
+            <h2 data-i18n="ai.h2">💜 AI giao tiếp</h2>
+            <p class="bot-intro" data-i18n="ai.intro">Chọn chế độ AI — Xiaozhi có thể chia cấp độ khóa học (Explorers / YI / FL / IELTS / TOEIC).</p>
+            <div class="help-box mode-switch-box">
+                <strong>Chế độ nghe lệnh</strong>
+                <p style="margin:8px 0 6px;"><b>Bấm thẻ</b> để đọc thông tin — chỉ khi bấm <b>Áp dụng</b> robot mới đổi chế độ.</p>
+                <div class="mode-compare" role="radiogroup" id="ai_mode_cards">
+                    <div class="mode-card mode-free" data-mode="xiaozhi" role="radio" tabindex="0" onclick="xzPickMode('xiaozhi')" onkeydown="xzCardKey(event,'xiaozhi')">
+                        <div class="mode-card-top">
+                            <h4><input type="radio" name="xzListenMode" value="xiaozhi" id="xzModeXiaozhi" tabindex="-1" aria-hidden="true"> 💜 Xiaozhi</h4>
+                            <div class="mode-card-actions">
+                                <span class="mode-in-use">Đang dùng</span>
+                                <button type="button" class="mode-card-apply" onclick="xzApplyModeFromCard('xiaozhi', event)">Áp dụng</button>
+                            </div>
+                        </div>
+                        <p class="mode-cost">✅ Miễn phí — không cần key</p>
+                        <ul>
+                            <li>Nói chuyện tự nhiên (VN/EN) với cloud.</li>
+                            <li>LLM / MCP điều khiển robot.</li>
+                            <li>Hiện khối cấu hình Xiaozhi bên dưới.</li>
+                        </ul>
+                    </div>
+                    <div class="mode-card mode-free" data-mode="pipeline" role="radio" tabindex="0" onclick="xzPickMode('pipeline')" onkeydown="xzCardKey(event,'pipeline')">
+                        <div class="mode-card-top">
+                            <h4><input type="radio" name="xzListenMode" value="pipeline" tabindex="-1" aria-hidden="true"> 🧩 Tự chọn AI</h4>
+                            <div class="mode-card-actions">
+                                <span class="mode-in-use">Đang dùng</span>
+                                <button type="button" class="mode-card-apply" onclick="xzApplyModeFromCard('pipeline', event)">Áp dụng</button>
+                            </div>
+                        </div>
+                        <p class="mode-cost">✅ Miễn phí nếu chọn Groq + Gemini + Edge — chọn OpenAI thì tính phí</p>
+                        <ul>
+                            <li>Tự chọn dịch vụ cho 3 bước Nghe → Suy nghĩ → Nói.</li>
+                            <li>Chạy thẳng trên robot, không cần server riêng.</li>
+                            <li>Nhớ hội thoại và điều khiển robot bằng lời nói.</li>
+                        </ul>
+                    </div>
+                    <div class="mode-card mode-free" data-mode="gemini" role="radio" tabindex="0" onclick="xzPickMode('gemini')" onkeydown="xzCardKey(event,'gemini')">
+                        <div class="mode-card-top">
+                            <h4><input type="radio" name="xzListenMode" value="gemini" tabindex="-1" aria-hidden="true"> ♊ Gemini Live</h4>
+                            <div class="mode-card-actions">
+                                <span class="mode-in-use">Đang dùng</span>
+                                <button type="button" class="mode-card-apply" onclick="xzApplyModeFromCard('gemini', event)">Áp dụng</button>
+                            </div>
+                        </div>
+                        <p class="mode-cost">✅ Miễn phí — cần key Gemini</p>
+                        <ul>
+                            <li>Nói chuyện giọng nói trực tiếp với Google Gemini, phản hồi dưới 1 giây.</li>
+                            <li>Nói liên tục, mic tự dừng khi nói xong, nhớ hội thoại.</li>
+                            <li>Điều khiển robot bằng lời nói.</li>
+                        </ul>
+                    </div>
+                    <div class="mode-card mode-paid" data-mode="openai" role="radio" tabindex="0" onclick="xzPickMode('openai')" onkeydown="xzCardKey(event,'openai')">
+                        <div class="mode-card-top">
+                            <h4><input type="radio" name="xzListenMode" value="openai" tabindex="-1" aria-hidden="true"> 🤖 OpenAI Realtime</h4>
+                            <div class="mode-card-actions">
+                                <span class="mode-in-use">Đang dùng</span>
+                                <button type="button" class="mode-card-apply" onclick="xzApplyModeFromCard('openai', event)">Áp dụng</button>
+                            </div>
+                        </div>
+                        <p class="mode-cost">💲 Tính phí — cần key OpenAI đã nạp tiền</p>
+                        <ul>
+                            <li>Gọi thẳng OpenAI bằng API key của bạn.</li>
+                            <li>Nói liên tục, mic tự dừng khi nói xong, nhớ ngữ cảnh.</li>
+                            <li>Hiểu ý để điều khiển robot.</li>
+                        </ul>
+                    </div>
+                    <div class="mode-card mode-paid" data-mode="grok" role="radio" tabindex="0" onclick="xzPickMode('grok')" onkeydown="xzCardKey(event,'grok')">
+                        <div class="mode-card-top">
+                            <h4><input type="radio" name="xzListenMode" value="grok" tabindex="-1" aria-hidden="true"> ✖️ Grok Voice</h4>
+                            <div class="mode-card-actions">
+                                <span class="mode-in-use">Đang dùng</span>
+                                <button type="button" class="mode-card-apply" onclick="xzApplyModeFromCard('grok', event)">Áp dụng</button>
+                            </div>
+                        </div>
+                        <p class="mode-cost">💲 Tính phí — cần key xAI</p>
+                        <ul>
+                            <li>Nói chuyện giọng nói trực tiếp với Grok (xAI).</li>
+                            <li>Nhớ hội thoại và điều khiển robot bằng lời nói.</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="xz-mode-apply-bar">
+                    <button type="button" id="xzModeApplyBtn" class="xz-conv-apply" onclick="xzApplySelectedMode()">Áp dụng</button>
+                    <span id="xzModeApplyHint" class="xz-conv-apply-hint">Chọn thẻ để đọc — bấm Áp dụng khi muốn đổi trên robot.</span>
+                </div>
+            </div>
+
+            <select id="ai_provider" aria-hidden="true" tabindex="-1">
+                <option value="xiaozhi">xiaozhi</option>
+                <option value="openai">openai</option>
+                <option value="gemini">gemini</option>
+                <option value="grok">grok</option>
+                <option value="pipeline">pipeline</option>
+            </select>
+            <div id="ai_status" class="xz-status" style="display:none"></div>
+            <div id="ai_apply_status" class="xz-status" style="display:none"></div>
+
+            <div id="ai_panel_xiaozhi" class="xz-config-block">
+                <h3 class="xz-config-title">Cấu hình Xiaozhi</h3>
+                <div class="xz-config-card">
+                    <p class="xz-preset-intro">Chọn một mục để xem chi tiết — bấm <b>Áp dụng</b> mới đổi trên robot.</p>
+                    <div class="bot-opt-list xz-preset-list" style="margin:0 0 12px;">
+                        <label class="xz-preset-row">
+                            <span class="xz-preset-main">
+                                <input type="radio" name="xzPreset" value="vi_pool" id="xzPresetVi" onchange="xzOnPresetRadio()">
+                                <span><b>Cấu hình có sẵn (tiếng Việt)</b> — Giao tiếp hằng ngày</span>
+                            </span>
+                            <button type="button" class="xz-preset-apply" onclick="xzApplyPreset('vi_pool', event)">Áp dụng</button>
+                        </label>
+                        <label class="xz-preset-row">
+                            <span class="xz-preset-main">
+                                <input type="radio" name="xzPreset" value="course" id="xzPresetCourse" onchange="xzOnPresetRadio()">
+                                <span><b>Dạy tiếng Anh (khóa học)</b> — Explorers, YI, FL, IELTS, TOEIC</span>
+                            </span>
+                            <button type="button" class="xz-preset-apply" onclick="xzApplyPreset('course', event)">Áp dụng</button>
+                        </label>
+                        <label class="xz-preset-row">
+                            <span class="xz-preset-main">
+                                <input type="radio" name="xzPreset" value="custom" id="xzPresetCustom" onchange="xzOnPresetRadio()">
+                                <span><b>Tự cấu hình AI của riêng bạn</b> — trên xiaozhi.me</span>
+                            </span>
+                            <button type="button" class="xz-preset-apply" onclick="xzApplyPreset('custom', event)">Áp dụng</button>
+                        </label>
+                    </div>
+                    <div class="xz-mode-apply-bar xz-preset-apply-bar">
+                        <button type="button" id="xzPresetApplyBtn" class="xz-conv-apply" onclick="xzApplySelectedPreset()">Áp dụng</button>
+                        <span id="xzPresetApplyHint" class="xz-conv-apply-hint">Chọn cấu hình để đọc — bấm Áp dụng khi muốn dùng.</span>
+                    </div>
+
+                    <div id="xzPoolHelp" class="help-box xz-config-help" style="display:none;">
+                        <p id="xzPoolUsing" class="wifi-hint" style="margin:0 0 8px;"></p>
+                        <p class="xz-code-help">Dùng MAC pool tiếng Việt sẵn — không cần key / xiaozhi.me.</p>
+                    </div>
+
+                    <div id="xzCourseFields" class="help-box xz-config-help" style="display:none;">
+                        <p>Robot thành <b>giáo viên tiếng Anh</b> theo khóa học. Chọn khóa rồi bấm <b>Áp dụng</b>.</p>
+                        <div class="xz-config-fields">
+                            <label for="ai_course_select">Khóa học:</label>
+                            <select id="ai_course_select"></select>
+                            <div id="course_list" hidden></div>
+                            <div id="sub_card" style="display:none">
+                                <h4 id="sub_card_title">Sách / cấp độ con</h4>
+                                <div id="sub_list"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="xzCustomFields" style="display:none;">
+                        <div class="help-box xz-config-help">
+                            <ol>
+                                <li><b>Lấy mã 6 số:</b> bấm <b>Lưu &amp; kích hoạt</b>. Robot hiện mã (hoặc báo đã ghép).</li>
+                                <li><b>Ghép trên web:</b> vào <a href="https://xiaozhi.me" target="_blank" rel="noopener">xiaozhi.me</a> → tạo agent → thêm mã 6 số vào agent.</li>
+                                <li><b>Muốn cấu hình lại:</b> xóa ô <b>MAC</b> rồi bấm <b>Lưu &amp; kích hoạt</b> — robot tạo MAC/client mới, lấy mã mới.</li>
+                            </ol>
+                        </div>
+                        <div class="xz-config-fields" id="xz_manual_box">
+                            <label for="xiaozhiDeviceID">MAC thiết bị (để trống = tạo mới):</label>
+                            <input type="text" id="xiaozhiDeviceID" placeholder="auto = random MAC" style="font-family:monospace" autocomplete="off">
+                            <div class="xz-config-actions">
+                                <button type="button" onclick="xzFillChipMac()">Lấy MAC chip</button>
+                                <button type="button" onclick="xzClearMac()">Xóa MAC</button>
+                            </div>
+                            <details class="oai-advanced xz-advanced">
+                                <summary>Nâng cao</summary>
+                                <label for="xiaozhiBaseURL">Xiaozhi Base URL / WebSocket:</label>
+                                <input type="text" id="xiaozhiBaseURL" placeholder="wss://api.tenclass.net/xiaozhi/v1/" autocomplete="off">
+                                <label for="xiaozhiClientID">ID client (để trống = UUID ngẫu nhiên):</label>
+                                <input type="text" id="xiaozhiClientID" placeholder="auto = UUID" style="font-family:monospace" autocomplete="off">
+                                <div class="xz-config-actions">
+                                    <button type="button" onclick="xzGenClientId()">Generate UUID</button>
+                                </div>
+                            </details>
+                            <label for="ai_language_xz">Language / Ngôn ngữ</label>
+                            <select id="ai_language_xz" class="ai-lang">
+                                <option value="vi">Tiếng Việt</option>
+                                <option value="en">English</option>
+                                <option value="zh">中文</option>
+                                <option value="auto">Auto</option>
+                            </select>
+                            <div class="xz-config-actions">
+                                <button type="button" class="xz-save-cfg" id="xzSaveActivateBtn" onclick="xzSaveAndActivate()">Lưu &amp; kích hoạt</button>
+                            </div>
+                            <div id="xzConfigStatus" class="xz-status" style="display:none;"></div>
+                            <div id="xzCodeBox" class="xz-code-box" style="display:none;">
+                                <strong>Mã kích hoạt:</strong>
+                                <span id="xzCode" class="xz-code-value"></span>
+                                <button type="button" class="xz-preset-apply" style="margin-left:8px" onclick="pairCopyFromXz()">📋 Copy</button>
+                                <p class="xz-code-help">Copy mã này → vào agent trên <a href="https://xiaozhi.me" target="_blank" rel="noopener">xiaozhi.me</a> → thêm thiết bị bằng mã 6 số.</p>
+                            </div>
+                        </div>
+                        <div id="xz_preset_hint" style="display:none"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="ai_panel_openai" class="xz-config-block">
+                <h3 class="xz-config-title">Cấu hình OpenAI Realtime</h3>
+                <div class="xz-config-card">
+                    <div class="help-box xz-config-help">
+                        <p>Robot gọi thẳng OpenAI bằng <b>API key của bạn</b> — nói chuyện liên tục, nhớ ngữ cảnh, điều khiển robot.</p>
+                        <p class="xz-code-help">Lấy key tại <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> (cần nạp credit). Key chỉ lưu trên robot.</p>
+                    </div>
+                    <form class="xz-config-fields" onsubmit="event.preventDefault(); saveAiBackend('openai'); return false;">
+                        <label for="ai_openai_key">API key OpenAI:</label>
+                        <input type="password" id="ai_openai_key" name="ai_openai_key"
+                               placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                               autocomplete="new-password" spellcheck="false" autocapitalize="off">
+                        <p id="oaKeyHint" class="wifi-hint" style="margin:0;"></p>
+                        <label for="ai_realtime_model">Model Realtime:</label>
+                        <input type="text" id="ai_realtime_model" placeholder="gpt-realtime-mini" autocomplete="off">
+                        <label for="ai_voice">Giọng đọc:</label>
+                        <select id="ai_voice">
+                            <option value="coral">coral</option>
+                            <option value="alloy">alloy</option>
+                            <option value="ash">ash</option>
+                            <option value="echo">echo</option>
+                            <option value="sage">sage</option>
+                            <option value="shimmer">shimmer</option>
+                        </select>
+                        <label for="ai_language_oa">Language</label>
+                        <select id="ai_language_oa" class="ai-lang">
+                            <option value="vi">Tiếng Việt</option>
+                            <option value="en">English</option>
+                            <option value="zh">中文</option>
+                            <option value="auto">Auto</option>
+                        </select>
+                        <label for="ai_instructions_oa">System prompt (optional)</label>
+                        <textarea id="ai_instructions_oa" class="ai-ta" rows="3" placeholder="Leave blank for default"></textarea>
+                        <div class="xz-config-actions">
+                            <button type="submit" class="xz-save-cfg">Lưu cấu hình OpenAI</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div id="ai_panel_gemini" class="xz-config-block">
+                <h3 class="xz-config-title">Cấu hình Gemini Live</h3>
+                <div class="xz-config-card">
+                    <div class="help-box xz-config-help">
+                        <p>Robot nói chuyện trực tiếp với <b>Gemini Live</b> của Google: phản hồi dưới 1 giây, <b>miễn phí</b> với key Gemini. Nói liên tục, nhớ hội thoại, điều khiển robot.</p>
+                        <p class="xz-code-help">Lấy key miễn phí (không cần thẻ) tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Nếu đã nhập key Gemini ở Tự chọn AI thì không cần nhập lại.</p>
+                    </div>
+                    <form class="xz-config-fields" onsubmit="event.preventDefault(); saveAiBackend('gemini'); return false;">
+                        <label for="ai_gemini_key">API key Gemini:</label>
+                        <input type="password" id="ai_gemini_key" name="ai_gemini_key"
+                               placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                               autocomplete="new-password" spellcheck="false" autocapitalize="off">
+                        <p id="glKeyHint" class="wifi-hint" style="margin:0;"></p>
+                        <label for="ai_gemini_live_voice">Giọng nói:</label>
+                        <select id="ai_gemini_live_voice">
+                            <option value="Kore">Kore</option>
+                            <option value="Puck">Puck</option>
+                            <option value="Zephyr">Zephyr</option>
+                            <option value="Aoede">Aoede</option>
+                            <option value="Leda">Leda</option>
+                            <option value="Charon">Charon</option>
+                            <option value="Fenrir">Fenrir</option>
+                            <option value="Orus">Orus</option>
+                        </select>
+                        <p class="xz-code-help">Giọng Gemini nói được tiếng Việt, Anh, Trung — tự đổi theo ngôn ngữ bạn nói.</p>
+                        <label for="ai_gemini_live_model">Model Gemini Live:</label>
+                        <input type="text" id="ai_gemini_live_model" placeholder="gemini-2.5-flash-native-audio-preview-12-2025" autocomplete="off">
+                        <label for="ai_language_gm">Language</label>
+                        <select id="ai_language_gm" class="ai-lang">
+                            <option value="vi">Tiếng Việt</option>
+                            <option value="en">English</option>
+                            <option value="zh">中文</option>
+                            <option value="auto">Auto</option>
+                        </select>
+                        <label for="ai_instructions_gm">System prompt (optional)</label>
+                        <textarea id="ai_instructions_gm" class="ai-ta" rows="3" placeholder="Leave blank for default"></textarea>
+                        <div class="xz-config-actions">
+                            <button type="submit" class="xz-save-cfg">Lưu cấu hình Gemini</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div id="ai_panel_grok" class="xz-config-block">
+                <h3 class="xz-config-title">Cấu hình Grok Voice</h3>
+                <div class="xz-config-card">
+                    <div class="help-box xz-config-help">
+                        <p>Robot nói chuyện trực tiếp với <b>Grok</b> của xAI: phản hồi dưới 1 giây, nhớ hội thoại, điều khiển robot.</p>
+                        <p class="xz-code-help"><b>Tính phí</b> theo phút. Lấy key tại <a href="https://console.x.ai" target="_blank" rel="noopener">console.x.ai</a> (cần nạp credit). Key chỉ lưu trên robot.</p>
+                    </div>
+                    <form class="xz-config-fields" onsubmit="event.preventDefault(); saveAiBackend('grok'); return false;">
+                        <label for="ai_xai_key">API key xAI:</label>
+                        <input type="password" id="ai_xai_key" name="ai_xai_key"
+                               placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                               autocomplete="new-password" spellcheck="false" autocapitalize="off">
+                        <p id="gkKeyHint" class="wifi-hint" style="margin:0;"></p>
+                        <label for="ai_grok_voice">Giọng nói:</label>
+                        <select id="ai_grok_voice">
+                            <option value="eve">Eve — nữ, vui tươi</option>
+                            <option value="ara">Ara — nữ, ấm áp</option>
+                            <option value="sal">Sal — trung tính</option>
+                            <option value="rex">Rex — nam, rõ ràng</option>
+                            <option value="leo">Leo — nam, trầm</option>
+                        </select>
+                        <label for="ai_grok_model">Phiên bản (model):</label>
+                        <input type="text" id="ai_grok_model" placeholder="grok-voice-latest" autocomplete="off">
+                        <label for="ai_language_gk">Language</label>
+                        <select id="ai_language_gk" class="ai-lang">
+                            <option value="vi">Tiếng Việt</option>
+                            <option value="en">English</option>
+                            <option value="zh">中文</option>
+                            <option value="auto">Auto</option>
+                        </select>
+                        <label for="ai_instructions_gk">System prompt (optional)</label>
+                        <textarea id="ai_instructions_gk" class="ai-ta" rows="3" placeholder="Leave blank for default"></textarea>
+                        <div class="xz-config-actions">
+                            <button type="submit" class="xz-save-cfg">Lưu cấu hình Grok</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div id="ai_panel_pipeline" class="xz-config-block">
+                <h3 class="xz-config-title">Cấu hình AI giao tiếp 3 bước</h3>
+                <div class="xz-config-card">
+                    <div class="help-box xz-config-help">
+                        <p>Robot trả lời qua <b>3 bước</b>: <b>Nghe</b> (STT) → <b>Suy nghĩ</b> (LLM) → <b>Nói</b> (TTS). Chọn toàn dịch vụ miễn phí thì không tốn tiền.</p>
+                    </div>
+                    <div class="oai-presets">
+                        <span>Điền nhanh:</span>
+                        <button type="button" onclick="oaiPresetFree()">Miễn phí hết (Groq + Gemini)</button>
+                        <button type="button" onclick="oaiPresetOpenAI()">Tất cả OpenAI</button>
+                    </div>
+                    <form class="xz-config-fields" onsubmit="event.preventDefault(); saveAiBackend('pipeline'); return false;">
+                        <div class="oai-step oai-step-1">
+                            <h4 class="oai-stage">Bước 1 · Nghe</h4>
+                            <p class="xz-code-help oai-stage-sub"><b>Chuyển giọng nói thành văn bản</b> (STT).</p>
+                            <label for="ai_stt_model">STT Model:</label>
+                            <input type="text" id="ai_stt_model" placeholder="whisper-large-v3-turbo / gpt-4o-mini-transcribe" autocomplete="off">
+                            <label for="ai_stt_base">STT Base URL:</label>
+                            <input type="text" id="ai_stt_base" placeholder="https://api.groq.com/openai/v1" autocomplete="off">
+                            <label for="ai_groq_key">API key Groq:</label>
+                            <input type="password" id="ai_groq_key" name="ai_groq_key"
+                                   placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                                   autocomplete="new-password" spellcheck="false" autocapitalize="off">
+                            <p id="plGroqKeyHint" class="wifi-hint" style="margin:0;"></p>
+                            <p class="xz-code-help">Lấy key Groq miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>.</p>
+                        </div>
+                        <div class="oai-step oai-step-2">
+                            <h4 class="oai-stage">Bước 2 · Suy nghĩ</h4>
+                            <p class="xz-code-help oai-stage-sub"><b>LLM</b> — nghĩ câu trả lời và điều khiển robot.</p>
+                            <label for="ai_llm_model">LLM Model:</label>
+                            <input type="text" id="ai_llm_model" placeholder="gemini-2.0-flash / gpt-4o-mini" autocomplete="off">
+                            <label for="ai_llm_base">LLM Base URL:</label>
+                            <input type="text" id="ai_llm_base" placeholder="https://generativelanguage.googleapis.com/v1beta/openai/" autocomplete="off">
+                            <label for="ai_gemini_key_pl">API key Gemini:</label>
+                            <input type="password" id="ai_gemini_key_pl" name="ai_gemini_key_pl"
+                                   placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                                   autocomplete="new-password" spellcheck="false" autocapitalize="off">
+                            <p id="plGmKeyHint" class="wifi-hint" style="margin:0;"></p>
+                            <p class="xz-code-help">Lấy key Gemini miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
+                            <label for="ai_openai_key_pl">API key OpenAI (nếu dùng OpenAI):</label>
+                            <input type="password" id="ai_openai_key_pl" name="ai_openai_key_pl"
+                                   placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                                   autocomplete="new-password" spellcheck="false" autocapitalize="off">
+                            <p id="plOaKeyHint" class="wifi-hint" style="margin:0;"></p>
+                            <p class="xz-code-help">Lấy key tại <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a>.</p>
+                        </div>
+                        <div class="oai-step oai-step-3">
+                            <h4 class="oai-stage">Bước 3 · Nói</h4>
+                            <p class="xz-code-help oai-stage-sub"><b>TTS</b> — đọc câu trả lời thành tiếng.</p>
+                            <label for="ai_tts_engine">TTS Engine:</label>
+                            <select id="ai_tts_engine">
+                                <option value="gemini">Gemini TTS</option>
+                                <option value="openai">OpenAI</option>
+                            </select>
+                            <label for="ai_voice_pl">OpenAI TTS Voice:</label>
+                            <input type="text" id="ai_voice_pl" placeholder="coral" autocomplete="off">
+                        </div>
+                        <label for="ai_language_pl">Language</label>
+                        <select id="ai_language_pl" class="ai-lang">
+                            <option value="vi">Tiếng Việt</option>
+                            <option value="en">English</option>
+                            <option value="zh">中文</option>
+                            <option value="auto">Auto</option>
+                        </select>
+                        <label for="ai_instructions_pl">System prompt (optional)</label>
+                        <textarea id="ai_instructions_pl" class="ai-ta" rows="3" placeholder="Leave blank for default"></textarea>
+                        <div class="xz-config-actions">
+                            <button type="submit" class="xz-save-cfg">Lưu cấu hình Tự chọn AI</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
         </div>
 
         <div id="bot-wake" class="bot-section">
@@ -176,7 +627,9 @@
 
             <div id="wake_porcupine_box" style="display:none">
                 <label for="wake_pv_key">Picovoice AccessKey</label>
-                <input type="password" id="wake_pv_key" class="wake-key" placeholder="Dán AccessKey (bỏ trống = giữ key cũ)" autocomplete="off" spellcheck="false">
+                <input type="password" id="wake_pv_key" class="wake-key" name="wake_pv_key"
+                       placeholder="Dán key vào Ô NÀY (không dán lên thanh địa chỉ)"
+                       autocomplete="new-password" spellcheck="false" autocapitalize="off">
                 <p class="mac-hint" id="wake_pv_key_hint">Chưa có key.</p>
                 <label for="wake_pv_sens">Độ nhạy Porcupine: <span id="wake_pv_sens_val">50%</span></label>
                 <input type="range" id="wake_pv_sens" class="wake-range" min="0" max="100" step="5" value="50" oninput="wakeSensLabel('wake_pv_sens')">
@@ -204,6 +657,28 @@
 
             <button type="button" class="btn btn-settings-save" id="btn_save_dns" onclick="saveXiaozhiDns()">💾 Lưu chế độ DNS</button>
             <button type="button" class="btn btn-dismiss-qr" style="margin-top:8px" id="btn_test_dns" onclick="testXiaozhiDns()">🔍 Kiểm tra</button>
+        </div>
+
+        <div id="bot-update" class="bot-section" data-home="update">
+            <h3>⬆️ <span data-i18n="nav.update">Cập nhật OS</span></h3>
+            <div class="help-box"><strong data-i18n="common.howto">Cách dùng</strong><ol>
+                <li>Khi bấm cập nhật, mắt robot hiện lần lượt: DOWNLOAD → INSTALL → OK / FAIL (hoặc ALLOW INS nếu thiếu quyền cài nguồn lạ).</li>
+                <li><b>GitHub:</b> cần có Release trên repo kèm file <code>.apk</code>. Bấm Kiểm tra rồi Cập nhật từ GitHub.</li>
+                <li><b>Upload:</b> chọn file APK đã build trên máy/điện thoại rồi bấm Cài file này (cùng package + cùng chữ ký).</li>
+                <li>Lần đầu có thể phải bật “Install unknown apps” / Allow from this source cho app trên robot.</li>
+                <li>Sau khi cài xong nên tắt nguồn robot rồi bật lại (Master / mic stock).</li>
+            </ol></div>
+            <div class="live-status" id="update_status">Đang tải…</div>
+
+            <label for="update_github_repo">Repo GitHub (owner/name)</label>
+            <input type="text" id="update_github_repo" class="wake-key" value="haryken/wukong" autocomplete="off" spellcheck="false">
+
+            <button type="button" class="btn btn-dismiss-qr" id="btn_update_check" onclick="checkAppUpdate()">🔍 Kiểm tra Release</button>
+            <button type="button" class="btn btn-settings-save" id="btn_update_github" onclick="startGithubUpdate()">⬆️ Cập nhật từ GitHub</button>
+
+            <label for="update_apk_file" style="margin-top:14px">Hoặc upload APK</label>
+            <input type="file" id="update_apk_file" accept=".apk,application/vnd.android.package-archive">
+            <button type="button" class="btn btn-settings-save" id="btn_update_upload" onclick="uploadAppUpdate()">📤 Cài file này</button>
         </div>
 
         <div class="sc-confirm" id="sc_confirm" hidden>
@@ -350,12 +825,62 @@
         <div class="try-grid" id="express_grid"></div>
     </div>
 
+    <div class="tab-panel" id="tab_ai">
+        <!-- #bot-ai được chuyển vào đây khi load -->
+    </div>
+
+    <div class="tab-panel" id="tab_update">
+        <!-- #bot-update được chuyển vào đây khi load -->
+    </div>
+
+    <div class="tab-panel" id="tab_games">
+        <iframe id="gamesFrame" class="games-embed-frame" title="Trò chơi" src="about:blank" loading="lazy"></iframe>
+    </div>
+
+    <div class="tab-panel" id="tab_about">
+        <h2 data-i18n="about.h2">Giới thiệu</h2>
+        <div class="about-card">
+            <img class="about-logo brand-logo" src="/mini-brand.png" width="64" height="64" alt="Mini" decoding="async">
+            <h3 data-i18n="about.name">Mini · WireOS style</h3>
+            <p class="bot-intro" data-i18n="about.desc">Giao diện cài đặt robot theo phong cách WireOS (wired). Quản lý AI giao tiếp, cập nhật OS, điều khiển và cài đặt bot.</p>
+            <hr class="small-hr">
+            <p class="about-meta"><span data-i18n="about.author">© Võ Duy Linh</span></p>
+            <p class="about-meta">Zalo: <strong>0375114564</strong></p>
+            <p class="about-meta muted" data-i18n="about.note">Skin UI theo WireOS (wired) :8080.</p>
+        </div>
+    </div>
+    </div><!-- /.wireos-content-card -->
+
 <script>
         const MOCK_UNITS = ['Unit 1', 'Unit 2', 'Unit 3', 'Unit 4', 'Unit 5', 'Unit 6'];
         const DEFAULT_MUSIC_SERVER = 'https://youtube.kytuoi.com';
+        const MAIN_TABS = ['botsettings', 'ai', 'update', 'live', 'actions', 'express', 'games', 'about'];
+        let gamesFrameLoaded = false;
+
+        /** Đưa AI / Cập nhật OS ra tab riêng (giống WireOS main-nav). */
+        function rehomeWireosTabs() {
+            const ai = document.getElementById('bot-ai');
+            const upd = document.getElementById('bot-update');
+            const aiTab = document.getElementById('tab_ai');
+            const updTab = document.getElementById('tab_update');
+            if (ai && aiTab && ai.parentElement !== aiTab) {
+                ai.classList.add('open', 'wireos-tab-body');
+                ai.classList.remove('bot-section');
+                aiTab.appendChild(ai);
+            }
+            if (upd && updTab && upd.parentElement !== updTab) {
+                upd.classList.add('open', 'wireos-tab-body');
+                upd.classList.remove('bot-section');
+                updTab.appendChild(upd);
+            }
+        }
+        rehomeWireosTabs();
+
         function showBotSection(id) {
-            document.querySelectorAll('.bot-section').forEach(s => s.classList.remove('open'));
-            document.querySelectorAll('.bot-nav-item').forEach(b => b.classList.remove('active'));
+            if (id === 'bot-ai') { switchTab('ai'); return; }
+            if (id === 'bot-update') { switchTab('update'); if (typeof loadAppUpdate === 'function') loadAppUpdate(); return; }
+            document.querySelectorAll('#tab_botsettings .bot-section').forEach(s => s.classList.remove('open'));
+            document.querySelectorAll('#bot_nav_grid .bot-nav-item').forEach(b => b.classList.remove('active'));
             const sec = document.getElementById(id);
             if (sec) sec.classList.add('open');
             const btn = document.querySelector('.bot-nav-item[data-section="'+id+'"]');
@@ -366,47 +891,116 @@
             if (back) back.style.display = 'block';
         }
         function hideBotSections() {
-            document.querySelectorAll('.bot-section').forEach(s => s.classList.remove('open'));
-            document.querySelectorAll('.bot-nav-item').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('#tab_botsettings .bot-section').forEach(s => s.classList.remove('open'));
+            document.querySelectorAll('#bot_nav_grid .bot-nav-item').forEach(b => b.classList.remove('active'));
             const grid = document.getElementById('bot_nav_grid');
             const back = document.getElementById('bot_back_wrap');
             if (grid) grid.style.display = '';
             if (back) back.style.display = 'none';
         }
-        function openNavDrawer(open) {
-            const d = document.getElementById('navDrawer');
-            const b = document.getElementById('navBackdrop');
-            const burger = document.getElementById('navBurger');
-            if (!d) return;
-            d.classList.toggle('is-open', !!open);
-            d.setAttribute('aria-hidden', open ? 'false' : 'true');
-            if (b) {
-                b.hidden = !open;
-                b.classList.toggle('is-open', !!open);
-            }
-            if (burger) burger.setAttribute('aria-expanded', open ? 'true' : 'false');
-        }
-
 
         let actionsCache = { motions: [], dances: [], skills: [] };
         let expressCache = [];
         let tryoutLoaded = false;
 
         function switchTab(name) {
-            ['botsettings', 'live', 'actions', 'express'].forEach(n => {
+            MAIN_TABS.forEach(n => {
                 const panel = document.getElementById('tab_' + n);
                 const btn = document.getElementById('tab_btn_' + n);
-                const dbtn = document.getElementById('drawer_btn_' + n);
                 if (panel) panel.classList.toggle('active', n === name);
                 if (btn) btn.classList.toggle('active', n === name);
-                if (dbtn) dbtn.classList.toggle('active', n === name);
             });
-            openNavDrawer(false);
+            syncDrawerActive(name);
             if ((name === 'actions' || name === 'express') && !tryoutLoaded) {
                 loadTryoutCatalogs();
             }
             if (name === 'live') refreshLiveStatus();
             if (name === 'botsettings') hideBotSections();
+            if (name === 'ai' && typeof loadAiBackend === 'function') loadAiBackend();
+            if (name === 'update' && typeof loadAppUpdate === 'function') loadAppUpdate();
+            if (name === 'games') {
+                const fr = document.getElementById('gamesFrame');
+                if (fr && (!gamesFrameLoaded || !fr.getAttribute('src') || fr.getAttribute('src') === 'about:blank')) {
+                    fr.src = '/games/?embed=1';
+                    gamesFrameLoaded = true;
+                }
+            }
+        }
+
+        /* —— Mobile drawer (giống WireOS wired) —— */
+        function isMobileNav() {
+            return window.matchMedia('(max-width: 768px)').matches;
+        }
+        function syncDrawerActive(tab) {
+            const list = document.getElementById('navDrawerList');
+            if (!list) return;
+            list.querySelectorAll('button').forEach(b => {
+                b.classList.toggle('active', b.dataset.tab === tab);
+            });
+        }
+        function buildNavDrawer() {
+            const list = document.getElementById('navDrawerList');
+            if (!list) return;
+            list.innerHTML = '';
+            document.querySelectorAll('#mainNavParent > button').forEach(src => {
+                const tab = src.getAttribute('data-tab') || '';
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.dataset.tab = tab;
+                if (src.classList.contains('active')) btn.classList.add('active');
+                const ico = src.querySelector('.nav-ico');
+                if (ico) btn.appendChild(ico.cloneNode(true));
+                const lab = document.createElement('span');
+                lab.className = 'nav-label';
+                const srcLab = src.querySelector('.nav-label');
+                const i18nKey = srcLab ? srcLab.getAttribute('data-i18n') : null;
+                if (i18nKey) lab.setAttribute('data-i18n', i18nKey);
+                lab.textContent = srcLab ? srcLab.textContent.trim() : src.textContent.trim();
+                btn.appendChild(lab);
+                btn.addEventListener('click', () => {
+                    switchTab(tab);
+                    if (tab === 'update' && typeof loadAppUpdate === 'function') loadAppUpdate();
+                    closeNavDrawer();
+                });
+                list.appendChild(btn);
+            });
+        }
+        function openNavDrawer() {
+            if (!isMobileNav()) return;
+            const drawer = document.getElementById('navDrawer');
+            const backdrop = document.getElementById('navBackdrop');
+            const burger = document.getElementById('navBurger');
+            if (!drawer) return;
+            drawer.classList.add('is-open');
+            drawer.setAttribute('aria-hidden', 'false');
+            if (backdrop) {
+                backdrop.hidden = false;
+                void backdrop.offsetWidth;
+                backdrop.classList.add('is-open');
+            }
+            if (burger) burger.setAttribute('aria-expanded', 'true');
+            document.body.classList.add('nav-drawer-open');
+        }
+        function closeNavDrawer() {
+            const drawer = document.getElementById('navDrawer');
+            const backdrop = document.getElementById('navBackdrop');
+            const burger = document.getElementById('navBurger');
+            if (!drawer) return;
+            drawer.classList.remove('is-open');
+            drawer.setAttribute('aria-hidden', 'true');
+            if (backdrop) {
+                backdrop.classList.remove('is-open');
+                window.setTimeout(() => {
+                    if (!backdrop.classList.contains('is-open')) backdrop.hidden = true;
+                }, 220);
+            }
+            if (burger) burger.setAttribute('aria-expanded', 'false');
+            document.body.classList.remove('nav-drawer-open');
+        }
+        function toggleNavDrawer() {
+            const drawer = document.getElementById('navDrawer');
+            if (drawer && drawer.classList.contains('is-open')) closeNavDrawer();
+            else openNavDrawer();
         }
 
         function toggleSettingsBlock(id) {
@@ -996,6 +1590,105 @@
             saveMusicServer();
         }
 
+        async function loadSystemSound() {
+            const st = document.getElementById('syslangStatus');
+            try {
+                const r = await fetch('/api/system_sound');
+                const d = await r.json();
+                const lang = d.system_sound_lang || 'zh';
+                document.querySelectorAll('input[name="sys_sound_lang"]').forEach(el => {
+                    el.checked = el.value === lang;
+                });
+                if (st) st.textContent = 'Đang dùng: ' + ({ vi: 'Tiếng Việt', en: 'English', zh: '中文' }[lang] || lang);
+            } catch (e) {
+                if (st) st.textContent = 'Lỗi tải: ' + e.message;
+            }
+        }
+
+        async function saveSystemSound() {
+            const btn = document.getElementById('btn_save_syslang');
+            if (btn) btn.disabled = true;
+            const picked = document.querySelector('input[name="sys_sound_lang"]:checked');
+            const lang = picked ? picked.value : 'zh';
+            try {
+                const r = await fetch('/api/system_sound', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ system_sound_lang: lang })
+                });
+                const d = await r.json();
+                if (!r.ok || !d.success) {
+                    showToast('❌ ' + (d.error || 'Lưu thất bại'));
+                } else {
+                    showToast('✅ Đã lưu âm thanh hệ thống');
+                    await loadSystemSound();
+                }
+            } catch (e) {
+                showToast('Lỗi: ' + e.message);
+            }
+            if (btn) btn.disabled = false;
+        }
+
+        function nudgeSyncEveryVisibility() {
+            const on = document.querySelector('input[name="idle_nudge_on"]:checked');
+            const wrap = document.getElementById('nudgeEveryWrap');
+            if (wrap) wrap.style.opacity = (on && on.value === '1') ? '1' : '0.45';
+        }
+
+        async function loadIdleNudge() {
+            const st = document.getElementById('nudgeStatus');
+            try {
+                const r = await fetch('/api/idle_nudge');
+                const d = await r.json();
+                const en = !!d.idle_nudge_enabled;
+                document.querySelectorAll('input[name="idle_nudge_on"]').forEach(el => {
+                    el.checked = (el.value === '1') === en;
+                });
+                const sec = Math.max(10, Math.min(180, parseInt(d.idle_nudge_sec, 10) || 30));
+                const range = document.getElementById('idle_nudge_sec');
+                const val = document.getElementById('idle_nudge_sec_val');
+                if (range) range.value = String(sec);
+                if (val) val.textContent = String(sec);
+                nudgeSyncEveryVisibility();
+                if (st) {
+                    st.textContent = en
+                        ? ('Đang bật — khơi gợi sau ' + sec + ' giây im')
+                        : 'Đang tắt — không tự khơi gợi';
+                }
+            } catch (e) {
+                if (st) st.textContent = 'Lỗi tải: ' + e.message;
+            }
+        }
+
+        async function saveIdleNudge() {
+            const btn = document.getElementById('btn_save_nudge');
+            if (btn) btn.disabled = true;
+            const onEl = document.querySelector('input[name="idle_nudge_on"]:checked');
+            const enabled = !!(onEl && onEl.value === '1');
+            const sec = parseInt((document.getElementById('idle_nudge_sec') || {}).value, 10) || 30;
+            try {
+                const r = await fetch('/api/idle_nudge', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ idle_nudge_enabled: enabled, idle_nudge_sec: sec })
+                });
+                const d = await r.json();
+                if (!r.ok || !d.success) {
+                    showToast('❌ ' + (d.error || 'Lưu thất bại'));
+                } else {
+                    showToast('✅ Đã lưu khơi gợi');
+                    await loadIdleNudge();
+                }
+            } catch (e) {
+                showToast('Lỗi: ' + e.message);
+            }
+            if (btn) btn.disabled = false;
+        }
+
+        document.addEventListener('change', function (ev) {
+            if (ev.target && ev.target.name === 'idle_nudge_on') nudgeSyncEveryVisibility();
+        });
+
         const DNS_MODE_NAMES = { smart: 'DNS mới', system: 'DNS như cũ' };
 
         function dnsRenderStatus(d) {
@@ -1057,6 +1750,161 @@
                 document.getElementById('dns_status').textContent = 'Lỗi kiểm tra: ' + err.message;
             }
             btn.disabled = false;
+        }
+
+        let updatePollTimer = null;
+
+        function updateRenderStatus(d) {
+            const el = document.getElementById('update_status');
+            if (!el) return;
+            let txt = 'Bản đang chạy: v' + (d.installed_version_name || '?')
+                + ' (code ' + (d.installed_version_code || '?') + ')';
+            txt += d.can_install_packages === false
+                ? ' · ⚠️ Chưa có quyền cài nguồn lạ'
+                : ' · Quyền cài OK';
+            txt += ' · Trạng thái: ' + (d.phase || '?');
+            if (d.message) txt += ' — ' + d.message;
+            if (d.latest_tag) {
+                txt += ' · GitHub: ' + d.latest_tag;
+                if (d.latest_apk_name) txt += ' / ' + d.latest_apk_name;
+            }
+            el.textContent = txt;
+            if (d.github_repo) {
+                const inp = document.getElementById('update_github_repo');
+                if (inp && !inp.dataset.touched) inp.value = d.github_repo;
+            }
+        }
+
+        function updateSetBusy(busy) {
+            ['btn_update_check', 'btn_update_github', 'btn_update_upload'].forEach(id => {
+                const b = document.getElementById(id);
+                if (b) b.disabled = !!busy;
+            });
+        }
+
+        function updateStartPoll() {
+            clearTimeout(updatePollTimer);
+            const tick = async () => {
+                try {
+                    const d = await (await fetch('/api/app_update')).json();
+                    updateRenderStatus(d);
+                    if (d.busy) {
+                        updateSetBusy(true);
+                        updatePollTimer = setTimeout(tick, 1500);
+                    } else {
+                        updateSetBusy(false);
+                        const sec = document.getElementById('bot-update');
+                        if (sec && sec.classList.contains('open') && (d.phase === 'install' || d.phase === 'download')) {
+                            updatePollTimer = setTimeout(tick, 2000);
+                        }
+                    }
+                } catch (_) {
+                    updatePollTimer = setTimeout(tick, 3000);
+                }
+            };
+            tick();
+        }
+
+        async function loadAppUpdate() {
+            try {
+                const d = await (await fetch('/api/app_update')).json();
+                updateRenderStatus(d);
+                updateSetBusy(!!d.busy);
+                if (d.busy) updateStartPoll();
+            } catch (err) {
+                document.getElementById('update_status').textContent = 'Lỗi tải: ' + err.message;
+            }
+        }
+
+        async function checkAppUpdate() {
+            const btn = document.getElementById('btn_update_check');
+            btn.disabled = true;
+            document.getElementById('update_status').textContent = '⏳ Đang hỏi GitHub…';
+            try {
+                const repo = (document.getElementById('update_github_repo').value || '').trim();
+                const resp = await fetch('/api/app_update/check', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ github_repo: repo })
+                });
+                const d = await resp.json();
+                updateRenderStatus(d);
+                if (!resp.ok || d.error) showToast('❌ ' + (d.error || d.message || 'Không có APK'));
+                else showToast('✅ ' + (d.message || 'OK'));
+            } catch (err) {
+                showToast('Lỗi: ' + err.message);
+            }
+            btn.disabled = false;
+        }
+
+        async function startGithubUpdate() {
+            const ok = await scConfirm(
+                'Tải APK từ GitHub và cài lên robot?\nMắt sẽ hiện DOWNLOAD → INSTALL.\nCó thể cần xác nhận trên màn hình robot.',
+                'Cập nhật'
+            );
+            if (!ok) return;
+            updateSetBusy(true);
+            try {
+                const repo = (document.getElementById('update_github_repo').value || '').trim();
+                const resp = await fetch('/api/app_update/github', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ github_repo: repo })
+                });
+                const d = await resp.json();
+                updateRenderStatus(d);
+                if (!resp.ok && !d.started) {
+                    showToast('❌ ' + (d.error || 'Không bắt đầu được'));
+                    updateSetBusy(false);
+                } else {
+                    showToast('⏳ Đang cập nhật — xem mắt robot');
+                    updateStartPoll();
+                }
+            } catch (err) {
+                showToast('Lỗi: ' + err.message);
+                updateSetBusy(false);
+            }
+        }
+
+        async function uploadAppUpdate() {
+            const input = document.getElementById('update_apk_file');
+            const file = input && input.files && input.files[0];
+            if (!file) {
+                showToast('Chọn file .apk trước');
+                return;
+            }
+            if (!/\.apk$/i.test(file.name) && file.type !== 'application/vnd.android.package-archive') {
+                showToast('File phải là .apk');
+                return;
+            }
+            const ok = await scConfirm(
+                'Cài file "' + file.name + '" (' + Math.round(file.size / 1024) + ' KB) lên robot?\nMắt sẽ hiện DOWNLOAD → INSTALL.',
+                'Cài APK'
+            );
+            if (!ok) return;
+            updateSetBusy(true);
+            document.getElementById('update_status').textContent = '⏳ Đang gửi APK lên robot…';
+            try {
+                const buf = await file.arrayBuffer();
+                const name = encodeURIComponent(file.name);
+                const resp = await fetch('/api/app_update/upload?name=' + name, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/vnd.android.package-archive' },
+                    body: buf
+                });
+                const d = await resp.json();
+                updateRenderStatus(d);
+                if (!resp.ok && !d.started) {
+                    showToast('❌ ' + (d.error || 'Upload thất bại'));
+                    updateSetBusy(false);
+                } else {
+                    showToast('⏳ Đang cài — xem mắt robot');
+                    updateStartPoll();
+                }
+            } catch (err) {
+                showToast('Lỗi: ' + err.message);
+                updateSetBusy(false);
+            }
         }
 
         // Server đọc body theo số ký tự = Content-Length (byte) → body phải thuần ASCII.
@@ -1211,6 +2059,601 @@
                 wrap.hidden = false;
                 cancelBtn.focus();
             });
+        }
+
+        let aiSelected = 'xiaozhi';
+        const AI_PANELS = ['xiaozhi', 'openai', 'gemini', 'grok', 'pipeline'];
+        const AI_MODE_LABEL = {
+            xiaozhi: 'Xiaozhi', pipeline: 'Tự chọn AI', gemini: 'Gemini Live',
+            openai: 'OpenAI Realtime', grok: 'Grok Voice'
+        };
+        let aiAppliedMode = 'xiaozhi';
+        let aiPreviewMode = 'xiaozhi';
+        let aiModeBusy = false;
+        /** Chống loadAiBackend cũ ghi đè sau khi user đã chọn/Lưu mode khác. */
+        let aiLoadGen = 0;
+        let aiSaveGen = 0;
+
+        function xzSyncModeCards() {
+            document.querySelectorAll('#ai_mode_cards .mode-card[data-mode]').forEach(card => {
+                const m = card.getAttribute('data-mode');
+                const selected = m === aiPreviewMode;
+                const applied = m === aiAppliedMode;
+                card.classList.toggle('selected', selected);
+                card.classList.toggle('is-applied', applied);
+                card.setAttribute('aria-checked', selected ? 'true' : 'false');
+                const radio = card.querySelector('input[type="radio"]');
+                if (radio) radio.checked = selected;
+            });
+            const hint = document.getElementById('xzModeApplyHint');
+            const btn = document.getElementById('xzModeApplyBtn');
+            const same = aiPreviewMode === aiAppliedMode;
+            if (btn) btn.disabled = !!aiModeBusy || same;
+            if (hint) {
+                hint.textContent = same
+                    ? 'Đây là chế độ đang chạy trên robot.'
+                    : ('Đã chọn ' + (AI_MODE_LABEL[aiPreviewMode] || aiPreviewMode) + ' — bấm Áp dụng để đổi trên robot.');
+            }
+            document.querySelectorAll('#ai_mode_cards .mode-card-apply').forEach(b => {
+                const card = b.closest('.mode-card');
+                const m = card && card.getAttribute('data-mode');
+                b.disabled = !!aiModeBusy;
+                b.classList.toggle('is-current', m === aiAppliedMode);
+            });
+        }
+
+        function xzShowConfigForMode(mode) {
+            aiPreviewMode = mode || 'xiaozhi';
+            aiSelected = aiPreviewMode;
+            const sel = document.getElementById('ai_provider');
+            if (sel) sel.value = aiPreviewMode;
+            AI_PANELS.forEach(pid => {
+                const pan = document.getElementById('ai_panel_' + pid);
+                if (!pan) return;
+                pan.classList.toggle('is-open', pid === aiPreviewMode);
+            });
+            xzSyncModeCards();
+            if (aiPreviewMode === 'xiaozhi') {
+                if (typeof xzIdxToPreset === 'function' && typeof xzSetPresetRadio === 'function') {
+                    xzSetPresetRadio(xzIdxToPreset(currentConfig.preset_mac_idx));
+                    xzSyncPresetPanels();
+                }
+                if (typeof updateXzManualVisibility === 'function') updateXzManualVisibility();
+                if (typeof renderSubs === 'function') renderSubs();
+            }
+        }
+
+        function xzPickMode(mode) {
+            if (aiModeBusy || AI_PANELS.indexOf(mode) < 0) return;
+            aiLoadGen++; // bỏ qua load đang bay — không kéo preview về Gemini cũ
+            xzShowConfigForMode(mode);
+        }
+        function xzCardKey(ev, mode) {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                xzPickMode(mode);
+            }
+        }
+        function xzApplyModeFromCard(mode, ev) {
+            if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+            if (aiModeBusy || AI_PANELS.indexOf(mode) < 0) return;
+            xzShowConfigForMode(mode);
+            saveAiBackend(mode);
+        }
+        function xzApplySelectedMode() {
+            if (AI_PANELS.indexOf(aiPreviewMode) < 0) return;
+            saveAiBackend(aiPreviewMode);
+        }
+
+        function selectAiProvider(id) { xzPickMode(id); }
+        function checkAiProvider() {
+            const sel = document.getElementById('ai_provider');
+            xzShowConfigForMode((sel && sel.value) || aiAppliedMode || 'xiaozhi');
+        }
+
+        function xzSelectedPreset() {
+            const el = document.querySelector('input[name="xzPreset"]:checked');
+            return (el && el.value) || 'vi_pool';
+        }
+        function xzSetPresetRadio(preset) {
+            const el = document.querySelector('input[name="xzPreset"][value="' + preset + '"]');
+            if (el) el.checked = true;
+        }
+        function xzSyncPresetPanels() {
+            const p = xzSelectedPreset();
+            const pool = document.getElementById('xzPoolHelp');
+            const course = document.getElementById('xzCourseFields');
+            const custom = document.getElementById('xzCustomFields');
+            if (pool) pool.style.display = p === 'vi_pool' ? 'block' : 'none';
+            if (course) course.style.display = p === 'course' ? 'block' : 'none';
+            if (custom) custom.style.display = p === 'custom' ? 'block' : 'none';
+            const hint = document.getElementById('xzPresetApplyHint');
+            if (hint) {
+                hint.textContent = p === 'custom'
+                    ? 'Tự cấu hình: điền MAC (hoặc để trống) rồi Lưu & kích hoạt để lấy mã 6 số.'
+                    : 'Đã chọn — bấm Áp dụng để đổi trên robot.';
+            }
+            const using = document.getElementById('xzPoolUsing');
+            if (using) {
+                const mac = (document.getElementById('xiaozhiDeviceID') || {}).value || currentConfig.device_id || '';
+                using.textContent = mac ? ('MAC đang dùng: ' + mac) : 'Dùng pool tiếng Việt (Giao tiếp hằng ngày).';
+            }
+            if (typeof updateXzManualVisibility === 'function') updateXzManualVisibility();
+        }
+        function xzOnPresetRadio() { xzSyncPresetPanels(); }
+        function xzPresetToIdx(preset) {
+            if (preset === 'vi_pool') return DAILY_IDX;
+            if (preset === 'custom') return 0;
+            // course: keep current course idx if already 1–5, else Explorers
+            const cur = currentConfig.preset_mac_idx;
+            if (cur >= 1 && cur <= 5) return cur;
+            return EX_IDX;
+        }
+        function xzIdxToPreset(idx) {
+            if (idx === DAILY_IDX) return 'vi_pool';
+            if (idx === 0 || idx === MANUAL_MAC_IDX) return 'custom';
+            if (idx >= 1 && idx <= 5) return 'course';
+            return 'vi_pool';
+        }
+        async function xzApplyPreset(preset, ev) {
+            if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+            xzSetPresetRadio(preset);
+            xzSyncPresetPanels();
+            currentConfig.preset_mac_idx = xzPresetToIdx(preset);
+            if (preset === 'vi_pool' || preset === 'course') {
+                try {
+                    await saveConfigQuiet();
+                    await saveAiBackend('xiaozhi');
+                    showToast('✅ Đã áp dụng ' + (preset === 'vi_pool' ? 'Giao tiếp hằng ngày' : 'khóa học'));
+                } catch (e) {
+                    showToast('❌ ' + e.message);
+                }
+            }
+        }
+        async function xzApplySelectedPreset() {
+            await xzApplyPreset(xzSelectedPreset());
+        }
+        function xzClearMac() {
+            const el = document.getElementById('xiaozhiDeviceID');
+            if (el) { el.value = ''; el.readOnly = false; }
+            const macEl = document.getElementById('custom_mac');
+            if (macEl) macEl.value = '';
+            currentConfig.custom_mac = '';
+            const box = document.getElementById('xzCodeBox');
+            if (box) box.style.display = 'none';
+            xzSetConfigStatus('Đã xóa MAC — bấm Lưu & kích hoạt để tạo MAC mới và lấy mã 6 số.', false);
+        }
+        function xzRandomMac() {
+            const h = () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0');
+            return [h(), h(), h(), h(), h(), h()].join(':');
+        }
+        function xzSetConfigStatus(msg, isErr) {
+            const st = document.getElementById('xzConfigStatus');
+            if (!st) return;
+            st.style.display = 'block';
+            st.classList.toggle('error', !!isErr);
+            st.textContent = msg || '';
+        }
+        function xzShowPairCode(code) {
+            const box = document.getElementById('xzCodeBox');
+            const el = document.getElementById('xzCode');
+            if (!box || !el) return;
+            if (code) {
+                el.textContent = code;
+                box.style.display = 'block';
+            } else {
+                box.style.display = 'none';
+            }
+        }
+        function pairCopyFromXz() {
+            const el = document.getElementById('xzCode');
+            const code = (el && el.textContent || '').trim();
+            if (!code) return;
+            const fake = document.getElementById('pair_code');
+            if (fake) fake.value = code;
+            pairCode = code;
+            pairCopy();
+        }
+        let xzSaveBusy = false;
+        let xzSkipPairPoll = false;
+        async function xzSaveAndActivate() {
+            if (xzSaveBusy) return;
+            xzSaveBusy = true;
+            const btn = document.getElementById('xzSaveActivateBtn');
+            if (btn) btn.disabled = true;
+            xzShowPairCode('');
+            xzSetPresetRadio('custom');
+            xzSyncPresetPanels();
+            try {
+                xzSetConfigStatus('Đang lưu cấu hình…', false);
+                currentConfig.preset_mac_idx = 0;
+                let mac = normalizeMacInput((document.getElementById('xiaozhiDeviceID') || {}).value || '');
+                // Empty / placeholder → MAC mới (như WireOS new_device)
+                if (!mac || mac.indexOf('auto') >= 0 || mac.indexOf('random') >= 0) {
+                    mac = xzRandomMac();
+                    const el = document.getElementById('xiaozhiDeviceID');
+                    if (el) el.value = mac;
+                }
+                if (!isValidMacString(mac)) throw new Error('MAC không hợp lệ');
+                currentConfig.custom_mac = mac;
+                const macEl = document.getElementById('custom_mac');
+                if (macEl) macEl.value = mac;
+                const cidEl = document.getElementById('xiaozhiClientID');
+                if (cidEl && !cidEl.value.trim()) {
+                    if (typeof xzGenClientId === 'function') xzGenClientId();
+                }
+                if (cidEl && cidEl.value.trim()) currentConfig.client_id = cidEl.value.trim();
+
+                // Lưu identity — không poll chậm; lấy mã bằng generate_code (1 POST OTA)
+                xzSkipPairPoll = true;
+                try {
+                    await saveConfigQuiet();
+                } finally {
+                    xzSkipPairPoll = false;
+                }
+
+                xzSetConfigStatus('Đã lưu. Đang lấy mã kích hoạt…', false);
+                const cid = (document.getElementById('xiaozhiClientID') || {}).value || currentConfig.client_id || '';
+                const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                const to = setTimeout(() => { try { ctrl && ctrl.abort(); } catch (_) {} }, 15000);
+                let j;
+                try {
+                    const resp = await fetch('/api/generate_code', {
+                        method: 'POST',
+                        cache: 'no-store',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ device_id: mac, client_id: cid }),
+                        signal: ctrl ? ctrl.signal : undefined
+                    });
+                    j = await resp.json();
+                } finally {
+                    clearTimeout(to);
+                }
+                if (j.device_id) {
+                    const el = document.getElementById('xiaozhiDeviceID');
+                    if (el) el.value = j.device_id;
+                    currentConfig.device_id = j.device_id;
+                }
+                if (j.client_id) {
+                    const el = document.getElementById('xiaozhiClientID');
+                    if (el) el.value = j.client_id;
+                    currentConfig.client_id = j.client_id;
+                }
+                if (!j.success && j.status === 'error') {
+                    xzSetConfigStatus('Đã lưu, nhưng lỗi lấy mã: ' + (j.error || j.message || 'unknown'), true);
+                    return;
+                }
+                if (j.paired || !j.code) {
+                    xzShowPairCode('');
+                    xzSetConfigStatus(
+                        'Đã lưu. Device ID ' + (j.device_id || mac) + ' đã liên kết Xiaozhi. Đánh thức robot và dùng bình thường.',
+                        false
+                    );
+                } else {
+                    xzShowPairCode(j.code);
+                    pairCode = j.code;
+                    xzSetConfigStatus(
+                        'Đã lưu. Chưa kích hoạt — nhập mã bên dưới tại xiaozhi.me để liên kết robot.',
+                        false
+                    );
+                    // Poll nhẹ nền để báo khi đã ghép (không chặn hiện mã)
+                    pairCheckAfterSave(8000);
+                }
+                // Áp dụng backend Xiaozhi sau (không chặn hiện mã)
+                try { await saveAiBackend('xiaozhi'); } catch (_) {}
+            } catch (e) {
+                xzSetConfigStatus('Lỗi: ' + e.message, true);
+            } finally {
+                xzSaveBusy = false;
+                if (btn) btn.disabled = false;
+            }
+        }
+        function oaiPresetFree() {
+            aiSet('ai_stt_model', 'whisper-large-v3-turbo');
+            aiSet('ai_stt_base', 'https://api.groq.com/openai/v1');
+            aiSet('ai_llm_model', 'gemini-2.0-flash');
+            aiSet('ai_llm_base', 'https://generativelanguage.googleapis.com/v1beta/openai/');
+            aiSet('ai_tts_engine', 'gemini');
+            showToast('Đã điền preset miễn phí (Groq + Gemini)');
+        }
+        function oaiPresetOpenAI() {
+            aiSet('ai_stt_model', 'gpt-4o-mini-transcribe');
+            aiSet('ai_stt_base', 'https://api.openai.com/v1');
+            aiSet('ai_llm_model', 'gpt-4o-mini');
+            aiSet('ai_llm_base', 'https://api.openai.com/v1');
+            aiSet('ai_tts_engine', 'openai');
+            aiSet('ai_voice_pl', 'coral');
+            showToast('Đã điền preset tất cả OpenAI');
+        }
+
+        function aiSet(id, v) {
+            const el = document.getElementById(id);
+            if (el && v != null) el.value = v;
+        }
+        function aiGet(id) {
+            return (document.getElementById(id)?.value || '').trim();
+        }
+        function aiSyncLang(lang) {
+            document.querySelectorAll('.ai-lang').forEach(el => { el.value = lang || 'vi'; });
+        }
+        function aiSyncInstructions(text) {
+            ['ai_instructions_oa', 'ai_instructions_gm', 'ai_instructions_gk', 'ai_instructions_pl'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = text || '';
+            });
+        }
+        function aiActiveLang() {
+            const map = {
+                xiaozhi: 'ai_language_xz', openai: 'ai_language_oa', gemini: 'ai_language_gm',
+                grok: 'ai_language_gk', pipeline: 'ai_language_pl'
+            };
+            return aiGet(map[aiSelected] || 'ai_language_xz') || 'vi';
+        }
+        function aiActiveInstructions() {
+            const map = {
+                openai: 'ai_instructions_oa', gemini: 'ai_instructions_gm',
+                grok: 'ai_instructions_gk', pipeline: 'ai_instructions_pl'
+            };
+            const id = map[aiSelected];
+            return id ? (document.getElementById(id)?.value || '') : '';
+        }
+
+        function aiFillConfig(cfg, label) {
+            if (!cfg) return;
+            aiSyncLang(cfg.language || 'vi');
+            aiSet('ai_voice', cfg.voice || 'coral');
+            aiSet('ai_voice_pl', cfg.voice || 'coral');
+            aiSet('ai_realtime_model', cfg.realtime_model || '');
+            aiSet('ai_gemini_live_model', cfg.gemini_live_model || '');
+            aiSet('ai_gemini_live_voice', cfg.gemini_live_voice || '');
+            aiSet('ai_grok_model', cfg.grok_model || '');
+            aiSet('ai_grok_voice', cfg.grok_voice || '');
+            aiSet('ai_stt_model', cfg.stt_model || '');
+            aiSet('ai_stt_base', cfg.stt_base_url || '');
+            aiSet('ai_llm_model', cfg.llm_model || '');
+            aiSet('ai_llm_base', cfg.llm_base_url || '');
+            aiSet('ai_tts_engine', cfg.tts_engine || 'openai');
+            aiSyncInstructions(cfg.instructions || '');
+            const st = document.getElementById('ai_status');
+            if (st) {
+                const keys = [];
+                if (cfg.api_key_set) keys.push('OpenAI');
+                if (cfg.gemini_api_key_set) keys.push('Gemini');
+                if (cfg.xai_api_key_set) keys.push('Grok');
+                if (cfg.groq_api_key_set) keys.push('Groq');
+                const name = label || AI_MODE_LABEL[aiSelected] || aiSelected;
+                st.style.display = 'block';
+                st.classList.remove('error');
+                st.textContent = 'Đang dùng: ' + name +
+                    (keys.length ? ' · Key đã lưu: ' + keys.join(', ') : '');
+            }
+            const glHint = document.getElementById('glKeyHint');
+            if (glHint) {
+                glHint.textContent = cfg.gemini_api_key_set
+                    ? ('Đã lưu key …' + String(cfg.gemini_api_key || '').replace(/•/g, '').slice(-4))
+                    : 'Chưa có key Gemini trên robot.';
+            }
+            const oaHint = document.getElementById('oaKeyHint');
+            if (oaHint) {
+                oaHint.textContent = cfg.api_key_set
+                    ? ('Đã lưu key …' + String(cfg.api_key || '').replace(/•/g, '').slice(-4))
+                    : 'Chưa có key OpenAI trên robot.';
+            }
+            const gkHint = document.getElementById('gkKeyHint');
+            if (gkHint) {
+                gkHint.textContent = cfg.xai_api_key_set
+                    ? ('Đã lưu key …' + String(cfg.xai_api_key || '').replace(/•/g, '').slice(-4))
+                    : 'Chưa có key xAI trên robot.';
+            }
+            const maskTail = (v) => String(v || '').replace(/•/g, '').slice(-4);
+            const plGq = document.getElementById('plGroqKeyHint');
+            if (plGq) {
+                plGq.textContent = cfg.groq_api_key_set
+                    ? ('Đã lưu key …' + maskTail(cfg.groq_api_key))
+                    : 'Chưa có key Groq trên robot.';
+            }
+            const plGm = document.getElementById('plGmKeyHint');
+            if (plGm) {
+                plGm.textContent = cfg.gemini_api_key_set
+                    ? ('Đã lưu key …' + maskTail(cfg.gemini_api_key))
+                    : 'Chưa có key Gemini trên robot.';
+            }
+            const plOa = document.getElementById('plOaKeyHint');
+            if (plOa) {
+                plOa.textContent = cfg.api_key_set
+                    ? ('Đã lưu key …' + maskTail(cfg.api_key))
+                    : 'Chưa có key OpenAI trên robot.';
+            }
+        }
+
+        async function loadAiBackend() {
+            const gen = ++aiLoadGen;
+            // Không reset preview về applied trước khi fetch — tránh đè lựa chọn đang mở.
+            if (typeof renderCourses === 'function') renderCourses();
+            if (typeof renderSubs === 'function') renderSubs();
+            try {
+                const d = await (await fetch('/api/ai_backend')).json();
+                if (gen !== aiLoadGen || aiModeBusy || gen < aiSaveGen) {
+                    // User đang Lưu / đã Lưu mode khác — bỏ qua kết quả cũ.
+                    return;
+                }
+                aiSelected = d.backend || 'xiaozhi';
+                aiAppliedMode = aiSelected;
+                // Chỉ đổi panel nếu user chưa preview mode khác
+                if (aiPreviewMode === aiAppliedMode || AI_PANELS.indexOf(aiPreviewMode) < 0) {
+                    aiPreviewMode = aiSelected;
+                    xzShowConfigForMode(aiSelected);
+                } else {
+                    xzSyncModeCards();
+                }
+                const sel = document.getElementById('ai_provider');
+                if (sel) sel.value = aiSelected;
+                aiFillConfig(d.config || {}, d.label);
+                if (typeof renderCourses === 'function') renderCourses();
+                if (typeof renderSubs === 'function') renderSubs();
+            } catch (err) {
+                if (gen !== aiLoadGen) return;
+                const st = document.getElementById('ai_status');
+                if (st) {
+                    st.style.display = 'block';
+                    st.classList.add('error');
+                    st.textContent = 'Lỗi tải cấu hình AI: ' + err.message + ' — vẫn chỉnh được bên dưới, rồi Áp dụng.';
+                }
+            }
+        }
+
+        /**
+         * @param {string} [forcedMode] ép backend (nút Lưu trên từng panel) — không phụ thuộc preview.
+         */
+        async function saveAiBackend(forcedMode) {
+            const want = (forcedMode && AI_PANELS.indexOf(forcedMode) >= 0)
+                ? forcedMode
+                : (aiPreviewMode || aiSelected || 'xiaozhi');
+            aiPreviewMode = want;
+            aiSelected = want;
+            xzShowConfigForMode(want);
+            const sel0 = document.getElementById('ai_provider');
+            if (sel0) sel0.value = aiSelected;
+            const mySave = ++aiSaveGen;
+            aiLoadGen++; // vô hiệu hoá load đang bay
+            aiModeBusy = true;
+            xzSyncModeCards();
+            const applySt = document.getElementById('ai_apply_status');
+            if (applySt) {
+                applySt.style.display = 'block';
+                applySt.classList.remove('error');
+                applySt.textContent = 'Đang áp dụng ' + (AI_MODE_LABEL[want] || want) + '…';
+            }
+
+            const body = { backend: want };
+            body.language = aiActiveLang();
+            body.instructions = aiActiveInstructions();
+
+            let keyJustSaved = '';
+            let keyJustKind = '';
+            if (want === 'openai') {
+                const k = aiGet('ai_openai_key');
+                if (k) { body.api_key = k; keyJustSaved = k; keyJustKind = 'OpenAI'; }
+                body.realtime_model = aiGet('ai_realtime_model');
+                body.voice = aiGet('ai_voice') || 'coral';
+                body.mode = 'realtime';
+            } else if (want === 'gemini') {
+                const k = aiGet('ai_gemini_key');
+                if (k) { body.gemini_api_key = k; keyJustSaved = k; keyJustKind = 'Gemini'; }
+                body.gemini_live_model = aiGet('ai_gemini_live_model');
+                body.gemini_live_voice = aiGet('ai_gemini_live_voice');
+            } else if (want === 'grok') {
+                const k = aiGet('ai_xai_key');
+                if (k) { body.xai_api_key = k; keyJustSaved = k; keyJustKind = 'xAI'; }
+                body.grok_model = aiGet('ai_grok_model');
+                body.grok_voice = aiGet('ai_grok_voice');
+            } else if (want === 'pipeline') {
+                const kOa = aiGet('ai_openai_key_pl');
+                const kGq = aiGet('ai_groq_key');
+                const kGm = aiGet('ai_gemini_key_pl');
+                if (kOa) { body.api_key = kOa; keyJustSaved = kOa; keyJustKind = 'OpenAI'; }
+                if (kGq) { body.groq_api_key = kGq; keyJustSaved = kGq; keyJustKind = keyJustKind || 'Groq'; }
+                if (kGm) { body.gemini_api_key = kGm; keyJustSaved = kGm; keyJustKind = keyJustKind || 'Gemini'; }
+                body.stt_model = aiGet('ai_stt_model');
+                body.stt_base_url = aiGet('ai_stt_base');
+                body.llm_model = aiGet('ai_llm_model');
+                body.llm_base_url = aiGet('ai_llm_base');
+                body.tts_engine = aiGet('ai_tts_engine') || 'openai';
+                body.voice = aiGet('ai_voice_pl') || 'coral';
+                body.mode = 'pipeline';
+            }
+
+            try {
+                const resp = await fetch('/api/ai_backend', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const d = await resp.json();
+                if (mySave !== aiSaveGen) return;
+                if (!resp.ok || d.error) {
+                    showToast('❌ ' + (d.error || resp.status));
+                    if (applySt) {
+                        applySt.style.display = 'block';
+                        applySt.classList.add('error');
+                        applySt.textContent = 'Lỗi: ' + (d.error || resp.status);
+                    }
+                    return;
+                }
+                const got = d.backend || want;
+                if (got !== want) {
+                    showToast('❌ Robot trả về ' + (AI_MODE_LABEL[got] || got) + ' thay vì ' + (AI_MODE_LABEL[want] || want));
+                    if (applySt) {
+                        applySt.style.display = 'block';
+                        applySt.classList.add('error');
+                        applySt.textContent = 'Lưu lệch backend: gửi ' + want + ' → nhận ' + got;
+                    }
+                }
+                aiSelected = got;
+                aiAppliedMode = got;
+                aiPreviewMode = got;
+                const sel = document.getElementById('ai_provider');
+                if (sel) sel.value = aiSelected;
+                xzShowConfigForMode(aiSelected);
+                aiFillConfig(d.config || {}, d.label);
+
+                if (aiSelected === 'xiaozhi' && typeof saveConfigQuiet === 'function') {
+                    await saveConfigQuiet();
+                }
+
+                const missingKey = (d.has_key === false);
+                const st = document.getElementById('ai_status');
+                if (st) {
+                    st.style.display = 'block';
+                    st.classList.toggle('error', missingKey || got !== want);
+                    st.textContent = (missingKey ? '⚠ ' : 'Đã áp dụng: ') +
+                        (d.label || AI_MODE_LABEL[aiSelected] || aiSelected) +
+                        (d.hint ? ' — ' + d.hint : '');
+                }
+                if (applySt) {
+                    applySt.style.display = 'block';
+                    applySt.classList.toggle('error', missingKey || got !== want);
+                    applySt.textContent = missingKey
+                        ? ('Chưa giao tiếp được: ' + (d.hint || 'thiếu API key'))
+                        : ('Đã áp dụng chế độ ' + (AI_MODE_LABEL[aiSelected] || aiSelected) + '. Nói Hey Mini để thử.');
+                }
+                if (keyJustSaved) {
+                    const tail = keyJustSaved.slice(-4);
+                    showToast('✅ Đã lưu key ' + keyJustKind + ' …' + tail);
+                    if (applySt && !missingKey) {
+                        applySt.textContent = 'Đã lưu key ' + keyJustKind + ' …' + tail +
+                            ' + chế độ ' + (AI_MODE_LABEL[aiSelected] || aiSelected) + '. Nói Hey Mini để thử.';
+                    }
+                } else {
+                    showToast(missingKey ? '⚠ Thiếu API key' : ('✅ Đã áp dụng ' + (AI_MODE_LABEL[aiSelected] || aiSelected)));
+                    if (!missingKey && (want === 'openai' || want === 'gemini' || want === 'grok' || want === 'pipeline')) {
+                        // Ô key trống → giữ key cũ; nhắc rõ để khỏi hiểu nhầm "không lưu"
+                        const kept = want === 'openai' ? 'OpenAI'
+                            : want === 'gemini' ? 'Gemini'
+                            : want === 'grok' ? 'xAI' : 'pipeline';
+                        if (applySt) {
+                            applySt.textContent = 'Đã áp dụng ' + (AI_MODE_LABEL[aiSelected] || aiSelected) +
+                                ' (ô key trống → giữ key ' + kept + ' cũ trên robot).';
+                        }
+                    }
+                }
+                ['ai_openai_key','ai_openai_key_pl','ai_gemini_key','ai_gemini_key_pl','ai_xai_key','ai_groq_key'].forEach(id => {
+                    const el = document.getElementById(id); if (el) el.value = '';
+                });
+            } catch (err) {
+                if (mySave !== aiSaveGen) return;
+                showToast('Lỗi lưu: ' + err.message);
+                if (applySt) {
+                    applySt.style.display = 'block';
+                    applySt.classList.add('error');
+                    applySt.textContent = 'Lỗi: ' + err.message;
+                }
+            } finally {
+                if (mySave === aiSaveGen) {
+                    aiModeBusy = false;
+                    xzSyncModeCards();
+                }
+            }
         }
 
         let wakeStatusTimer = null;
@@ -1415,6 +2858,7 @@
             student_name: '',
             music_server_url: DEFAULT_MUSIC_SERVER,
             custom_mac: '',
+            client_id: '',
             device_id: '',
             all_units: { 1: DEFAULT_UNITS, 2: DEFAULT_UNITS, 3: DEFAULT_UNITS, 4: DEFAULT_UNITS, 5: DEFAULT_UNITS },
             yi_sub: 0,
@@ -1497,20 +2941,124 @@
             }
             return course.name;
         }
+        function isXzManualIdx(idx) {
+            return idx === 0 || idx === MANUAL_MAC_IDX;
+        }
+
+        function updateXzManualVisibility() {
+            const xzMac = document.getElementById('xiaozhiDeviceID');
+            const preset = (typeof xzSelectedPreset === 'function') ? xzSelectedPreset() : '';
+            const manual = preset === 'custom' || isXzManualIdx(currentConfig.preset_mac_idx);
+            if (xzMac) xzMac.readOnly = !manual;
+            syncXzIdentityFields();
+            syncAiCourseSelect();
+        }
+
+        function syncAiCourseSelect() {
+            const sel = document.getElementById('ai_course_select');
+            if (!sel) return;
+            if (!sel.options.length) {
+                for (const [idx, course] of Object.entries(COURSES)) {
+                    const opt = document.createElement('option');
+                    opt.value = idx;
+                    opt.textContent = course.name;
+                    sel.appendChild(opt);
+                }
+                sel.addEventListener('change', () => {
+                    const prev = currentConfig.preset_mac_idx;
+                    if (prev === 0 || prev === MANUAL_MAC_IDX) {
+                        const macEl = document.getElementById('custom_mac');
+                        const xz = document.getElementById('xiaozhiDeviceID');
+                        currentConfig.custom_mac = normalizeMacInput((xz && xz.value) || (macEl && macEl.value) || '');
+                    }
+                    currentConfig.preset_mac_idx = parseInt(sel.value, 10);
+                    if (currentConfig.preset_mac_idx === 0) {
+                        currentConfig.custom_mac = '';
+                        const macEl = document.getElementById('custom_mac');
+                        const xz = document.getElementById('xiaozhiDeviceID');
+                        if (macEl) macEl.value = '';
+                        if (xz) xz.value = '';
+                    }
+                    renderCourses();
+                    updateMacField();
+                    renderExVoice(); renderYiVoice(); renderFlVoice();
+                    renderIeltsVoice(); renderToeicVoice();
+                    renderSubs(); renderUnits();
+                });
+            }
+            sel.value = String(currentConfig.preset_mac_idx);
+        }
+
+        function syncXzIdentityFields() {
+            const macEl = document.getElementById('custom_mac');
+            const xzMac = document.getElementById('xiaozhiDeviceID');
+            const xzCli = document.getElementById('xiaozhiClientID');
+            const idx = currentConfig.preset_mac_idx;
+            if (!xzMac) return;
+            if (isXzManualIdx(idx)) {
+                const v = (macEl && !macEl.readOnly) ? macEl.value : (currentConfig.custom_mac || '');
+                if (document.activeElement !== xzMac) xzMac.value = v || '';
+            } else {
+                xzMac.value = currentConfig.device_id || '';
+            }
+            if (xzCli && document.activeElement !== xzCli) {
+                xzCli.value = currentConfig.client_id || xzCli.value || '';
+            }
+        }
+
+        function xzPullManualIntoConfig() {
+            const xzMac = document.getElementById('xiaozhiDeviceID');
+            const xzCli = document.getElementById('xiaozhiClientID');
+            const macEl = document.getElementById('custom_mac');
+            if (xzMac && macEl && isXzManualIdx(currentConfig.preset_mac_idx)) {
+                macEl.value = xzMac.value;
+                currentConfig.custom_mac = normalizeMacInput(xzMac.value);
+            }
+            if (xzCli) currentConfig.client_id = (xzCli.value || '').trim();
+        }
+
+        function xzGenClientId() {
+            const el = document.getElementById('xiaozhiClientID');
+            if (!el) return;
+            if (crypto && crypto.randomUUID) {
+                el.value = crypto.randomUUID();
+            } else {
+                el.value = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                    const r = Math.random() * 16 | 0;
+                    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+                });
+            }
+            currentConfig.client_id = el.value;
+        }
+
+        function xzFillChipMac() {
+            const el = document.getElementById('xiaozhiDeviceID');
+            const macEl = document.getElementById('custom_mac');
+            if (el) el.value = '';
+            if (macEl) macEl.value = '';
+            currentConfig.custom_mac = '';
+            showToast('Để trống = MAC chip robot (Tự cấu hình)');
+        }
+
         function updateMacField() {
             const input = document.getElementById('custom_mac');
             const idx = currentConfig.preset_mac_idx;
-            input.readOnly = isMacFieldReadOnlyForIdx(idx);
-            if (idx === EX_IDX || idx === YI_IDX || idx === FL_IDX ||
-                idx === IELTS_IDX || idx === TOEIC_IDX || idx === DAILY_IDX) {
-                input.value = currentConfig.device_id || '(random mỗi lần mở máy)';
-            } else if (idx === 0) {
-                // keep typed / empty for chip MAC
-            } else if (idx === MANUAL_MAC_IDX) {
-                // keep typed custom mac
+            if (input) {
+                input.readOnly = isMacFieldReadOnlyForIdx(idx);
+                if (idx === EX_IDX || idx === YI_IDX || idx === FL_IDX ||
+                    idx === IELTS_IDX || idx === TOEIC_IDX || idx === DAILY_IDX) {
+                    input.value = currentConfig.device_id || '(random mỗi lần mở máy)';
+                } else if (idx === 0) {
+                    // keep typed / empty for chip MAC
+                } else if (idx === MANUAL_MAC_IDX) {
+                    // keep typed custom mac
+                }
             }
-            document.getElementById('device_id_view').textContent =
-                'Device-Id đang dùng: ' + (currentConfig.device_id || '...');
+            const view = document.getElementById('device_id_view');
+            if (view) {
+                view.textContent = 'Device-Id đang dùng: ' + (currentConfig.device_id || '...');
+            }
+            updateXzManualVisibility();
         }
 
         function courseHasSubs(idx) {
@@ -1545,6 +3093,7 @@
 
         function renderCourses() {
             const el = document.getElementById('course_list');
+            if (!el) return;
             el.innerHTML = '';
             for (const [idx, course] of Object.entries(COURSES)) {
                 const div = document.createElement('label');
@@ -1566,6 +3115,7 @@
                     }
                     renderCourses();
                     updateMacField();
+                    updateXzManualVisibility();
                     renderExVoice();
                     renderYiVoice();
                     renderFlVoice();
@@ -1576,6 +3126,7 @@
                 });
                 el.appendChild(div);
             }
+            updateXzManualVisibility();
         }
 
         function renderExVoice() {
@@ -1931,6 +3482,7 @@
                 }
                 currentConfig.device_id = data.device_id || '';
                 currentConfig.custom_mac = normalizeMacInput(data.custom_mac || '');
+                currentConfig.client_id = data.client_id || currentConfig.client_id || '';
                 currentConfig.music_server_url = (data.music_server_url || DEFAULT_MUSIC_SERVER).trim() || DEFAULT_MUSIC_SERVER;
                 savedCustomMac = currentConfig.custom_mac;
                 document.getElementById('student_name').value = currentConfig.student_name;
@@ -1940,6 +3492,7 @@
                 }
                 renderCourses();
                 updateMacField();
+                updateXzManualVisibility();
                 renderExVoice();
                 renderYiVoice();
                 renderFlVoice();
@@ -1978,31 +3531,44 @@
 
         function pairRender(state, st) {
             const box = document.getElementById('pair_box');
-            if (!box) return;
-            box.style.display = 'block';
-            box.className = 'pair-box pair-' + state;
-            if (state === 'checking') {
-                box.innerHTML = '⏳ Đang kiểm tra liên kết Xiaozhi…';
+            if (box) {
+                box.style.display = 'block';
+                box.className = 'pair-box pair-' + state;
+                if (state === 'checking') {
+                    box.innerHTML = '⏳ Đang kiểm tra liên kết Xiaozhi…';
+                } else if (state === 'paired') {
+                    box.innerHTML = '<div class="pair-title">✅ Đã liên kết Xiaozhi</div>'
+                        + '<div>Chạm đầu robot hoặc gọi đánh thức để bắt đầu giao tiếp.</div>';
+                } else if (state === 'unpaired') {
+                    pairCode = st.code || '';
+                    box.innerHTML = '<div class="pair-title">🔗 Chưa liên kết — nhập mã này trên xiaozhi.me</div>'
+                        + '<div class="pair-code-row">'
+                        + '<input type="text" class="pair-code" id="pair_code" readonly value="' + pairEsc(pairCode) + '">'
+                        + '<button type="button" class="btn pair-copy" onclick="pairCopy()">📋 Copy</button>'
+                        + '</div>'
+                        + '<ol class="pair-steps">'
+                        + '<li>Bấm Copy để sao chép mã 6 số.</li>'
+                        + '<li>Mở <a href="https://xiaozhi.me" target="_blank" rel="noopener">xiaozhi.me</a> → đăng nhập → Thêm thiết bị → dán mã.</li>'
+                        + '<li>Giữ trang này — liên kết xong sẽ tự báo xanh.</li>'
+                        + '</ol>'
+                        + '<div class="pair-sub">Device-Id: ' + pairEsc(st.device_id || '') + '</div>';
+                } else {
+                    box.innerHTML = '<div class="pair-title">⚠️ Không kiểm tra được liên kết</div>'
+                        + '<div>' + pairEsc((st && st.error) || 'Lỗi không rõ') + '</div>'
+                        + '<button type="button" class="btn pair-copy" onclick="pairCheckAfterSave(0)">🔄 Thử lại</button>';
+                }
+            }
+            // Đồng bộ ô mã trong tab AI (WireOS xzCodeBox)
+            if (state === 'unpaired' && st && st.code) {
+                xzShowPairCode(st.code);
+                if (typeof xzSetConfigStatus === 'function') {
+                    xzSetConfigStatus('Chưa kích hoạt — nhập mã bên dưới tại xiaozhi.me.', false);
+                }
             } else if (state === 'paired') {
-                box.innerHTML = '<div class="pair-title">✅ Đã liên kết Xiaozhi</div>'
-                    + '<div>Chạm đầu robot hoặc gọi đánh thức để bắt đầu giao tiếp.</div>';
-            } else if (state === 'unpaired') {
-                pairCode = st.code || '';
-                box.innerHTML = '<div class="pair-title">🔗 Chưa liên kết — nhập mã này trên xiaozhi.me</div>'
-                    + '<div class="pair-code-row">'
-                    + '<input type="text" class="pair-code" id="pair_code" readonly value="' + pairEsc(pairCode) + '">'
-                    + '<button type="button" class="btn pair-copy" onclick="pairCopy()">📋 Copy</button>'
-                    + '</div>'
-                    + '<ol class="pair-steps">'
-                    + '<li>Bấm Copy để sao chép mã 6 số.</li>'
-                    + '<li>Mở <a href="https://xiaozhi.me" target="_blank" rel="noopener">xiaozhi.me</a> → đăng nhập → Thêm thiết bị → dán mã.</li>'
-                    + '<li>Giữ trang này — liên kết xong sẽ tự báo xanh.</li>'
-                    + '</ol>'
-                    + '<div class="pair-sub">Device-Id: ' + pairEsc(st.device_id || '') + '</div>';
-            } else {
-                box.innerHTML = '<div class="pair-title">⚠️ Không kiểm tra được liên kết</div>'
-                    + '<div>' + pairEsc((st && st.error) || 'Lỗi không rõ') + '</div>'
-                    + '<button type="button" class="btn pair-copy" onclick="pairCheckAfterSave(0)">🔄 Thử lại</button>';
+                xzShowPairCode('');
+                if (typeof xzSetConfigStatus === 'function') {
+                    xzSetConfigStatus('Đã liên kết Xiaozhi. Đánh thức robot và dùng bình thường.', false);
+                }
             }
         }
 
@@ -2061,84 +3627,112 @@
             }
         }
 
-        async function saveConfig() {
-            const btn = document.getElementById('btn_save');
-            btn.disabled = true;
-            btn.textContent = 'Đang lưu...';
-
-            currentConfig.student_name = document.getElementById('student_name').value.trim();
-            currentConfig.music_server_url = (document.getElementById('music_server_url').value || '').trim() || DEFAULT_MUSIC_SERVER;
+        async function saveConfigQuiet() {
+            const nameEl = document.getElementById('student_name');
+            const musicEl = document.getElementById('music_server_url');
+            const macEl = document.getElementById('custom_mac');
+            xzPullManualIntoConfig();
+            if (nameEl) currentConfig.student_name = nameEl.value.trim();
+            if (musicEl) currentConfig.music_server_url = (musicEl.value || '').trim() || DEFAULT_MUSIC_SERVER;
             updateUnitsInConfig();
             const idx = currentConfig.preset_mac_idx;
-            let mac = normalizeMacInput(document.getElementById('custom_mac').value);
+            let mac = normalizeMacInput(macEl ? macEl.value : (currentConfig.custom_mac || ''));
             if (idx === MANUAL_MAC_IDX) {
-                if (!isValidMacString(mac)) {
-                    showToast('❌ MAC không hợp lệ (aa:bb:cc:dd:ee:ff)');
-                    btn.disabled = false;
-                    btn.textContent = '💾 Lưu cấu hình';
-                    return;
-                }
+                if (mac && !isValidMacString(mac)) throw new Error('MAC không hợp lệ (aa:bb:cc:dd:ee:ff)');
             } else if (idx === 0) {
-                if (mac && !isValidMacString(mac)) {
-                    showToast('❌ MAC không hợp lệ (aa:bb:cc:dd:ee:ff)');
-                    btn.disabled = false;
-                    btn.textContent = '💾 Lưu cấu hình';
-                    return;
-                }
+                // Tự cấu hình: để trống = OK (chip hoặc đã generate trước đó); có MAC thì phải hợp lệ
+                if (mac && !isValidMacString(mac)) throw new Error('MAC không hợp lệ (aa:bb:cc:dd:ee:ff)');
             } else if (idx === DAILY_IDX || (idx >= 1 && idx <= 5)) {
                 mac = '';
             }
             currentConfig.custom_mac = mac;
 
-            try {
-                const resp = await fetch('/api/config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(currentConfig)
-                });
-                if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                const data = await resp.json();
-                if (!data.success) throw new Error(data.error || 'Lưu thất bại');
-                const courseChanged = currentConfig.preset_mac_idx !== savedCourseIdx;
-                const macChanged = (idx === 0 || idx === MANUAL_MAC_IDX) && mac !== savedCustomMac;
-                const voiceChanged =
-                    (idx === EX_IDX && currentConfig.ex_voice !== savedExVoice) ||
-                    (idx === YI_IDX && currentConfig.yi_voice !== savedYiVoice) ||
-                    (idx === FL_IDX && currentConfig.fl_voice !== savedFlVoice) ||
-                    (idx === IELTS_IDX && currentConfig.ielts_voice !== savedIeltsVoice) ||
-                    (idx === TOEIC_IDX && currentConfig.toeic_voice !== savedToeicVoice);
-                savedCourseIdx = currentConfig.preset_mac_idx;
-                savedCustomMac = mac;
-                savedExVoice = currentConfig.ex_voice;
-                savedYiVoice = currentConfig.yi_voice;
-                savedFlVoice = currentConfig.fl_voice;
-                savedIeltsVoice = currentConfig.ielts_voice;
-                savedToeicVoice = currentConfig.toeic_voice;
-                if (courseChanged || macChanged || voiceChanged) {
-                    showToast('✅ Đã lưu — đang đổi Device-Id (~vài giây), rồi nói tiếp');
+            const payload = Object.assign({}, currentConfig);
+            if (isXzManualIdx(idx) && currentConfig.client_id) {
+                payload.client_id = currentConfig.client_id;
+            }
+
+            const resp = await fetch('/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            if (!data.success) throw new Error(data.error || 'Lưu thất bại');
+            if (data.client_id) currentConfig.client_id = data.client_id;
+            if (data.device_id) currentConfig.device_id = data.device_id;
+            syncXzIdentityFields();
+            const courseChanged = currentConfig.preset_mac_idx !== savedCourseIdx;
+            const macChanged = (idx === 0 || idx === MANUAL_MAC_IDX) && mac !== savedCustomMac;
+            const voiceChanged =
+                (idx === EX_IDX && currentConfig.ex_voice !== savedExVoice) ||
+                (idx === YI_IDX && currentConfig.yi_voice !== savedYiVoice) ||
+                (idx === FL_IDX && currentConfig.fl_voice !== savedFlVoice) ||
+                (idx === IELTS_IDX && currentConfig.ielts_voice !== savedIeltsVoice) ||
+                (idx === TOEIC_IDX && currentConfig.toeic_voice !== savedToeicVoice);
+            savedCourseIdx = currentConfig.preset_mac_idx;
+            savedCustomMac = mac;
+            savedExVoice = currentConfig.ex_voice;
+            savedYiVoice = currentConfig.yi_voice;
+            savedFlVoice = currentConfig.fl_voice;
+            savedIeltsVoice = currentConfig.ielts_voice;
+            savedToeicVoice = currentConfig.toeic_voice;
+            if (!xzSkipPairPoll) {
+                if (courseChanged || macChanged || voiceChanged || data.identity_changed) {
                     setTimeout(loadConfig, 3000);
                     pairCheckAfterSave(3000);
                 } else {
-                    showToast('✅ Đã lưu tên / unit');
                     pairCheckAfterSave(0);
+                }
+            } else if (courseChanged || macChanged || voiceChanged || data.identity_changed) {
+                setTimeout(loadConfig, 3000);
+            }
+            return { courseChanged, macChanged, voiceChanged };
+        }
+
+        async function saveConfig() {
+            const btn = document.getElementById('btn_save');
+            if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu...'; }
+            try {
+                const r = await saveConfigQuiet();
+                if (r.courseChanged || r.macChanged || r.voiceChanged) {
+                    showToast('✅ Đã lưu — đang đổi Device-Id (~vài giây), rồi nói tiếp');
+                } else {
+                    showToast('✅ Đã lưu tên / unit');
                 }
             } catch (err) {
                 showToast('❌ Lỗi: ' + err.message);
             }
-            btn.disabled = false;
-            btn.textContent = '💾 Lưu cấu hình';
+            if (btn) { btn.disabled = false; btn.textContent = '💾 Lưu cấu hình'; }
         }
 
         document.addEventListener('DOMContentLoaded', () => {
             if (window.MiniI18n) MiniI18n.init();
-            const burger = document.getElementById('navBurger');
-            const close = document.getElementById('navDrawerClose');
-            const backdrop = document.getElementById('navBackdrop');
-            if (burger) burger.addEventListener('click', () => openNavDrawer(true));
-            if (close) close.addEventListener('click', () => openNavDrawer(false));
-            if (backdrop) backdrop.addEventListener('click', () => openNavDrawer(false));
+            rehomeWireosTabs();
             danceMusicSyncUI();
             loadConfig();
+            buildNavDrawer();
+            const burger = document.getElementById('navBurger');
+            const closeBtn = document.getElementById('navDrawerClose');
+            const backdrop = document.getElementById('navBackdrop');
+            if (burger) burger.addEventListener('click', toggleNavDrawer);
+            if (closeBtn) closeBtn.addEventListener('click', closeNavDrawer);
+            if (backdrop) backdrop.addEventListener('click', closeNavDrawer);
+            document.addEventListener('keydown', e => { if (e.key === 'Escape') closeNavDrawer(); });
+            window.addEventListener('resize', () => { if (!isMobileNav()) closeNavDrawer(); });
+            try {
+                const q = new URLSearchParams(location.search || '');
+                if (q.get('pasted_key') === '1') {
+                    showToast('⚠ Key vừa dán lên thanh địa chỉ — hãy dán vào ô API key rồi bấm Lưu');
+                    if (typeof showBotSection === 'function') showBotSection('bot-ai');
+                    history.replaceState({}, '', '/');
+                    setTimeout(() => {
+                        const el = document.getElementById('ai_openai_key');
+                        if (el) el.focus();
+                    }, 400);
+                }
+            } catch (_) {}
         });
     </script>
 </body>

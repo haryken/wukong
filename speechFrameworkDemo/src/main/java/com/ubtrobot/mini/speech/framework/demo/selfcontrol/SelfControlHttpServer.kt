@@ -2,11 +2,13 @@ package com.ubtrobot.mini.speech.framework.demo.selfcontrol
 
 import android.content.Context
 import android.util.Log
+import com.ubtrobot.mini.speech.framework.demo.AppApkUpdater
 import com.ubtrobot.mini.speech.framework.demo.WakeEngineSettings
 import com.ubtrobot.mini.speech.framework.demo.XiaozhiDns
+import com.ubtrobot.mini.speech.framework.demo.directai.AiBackendSettings
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -23,13 +25,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 object SelfControlHttpServer {
     private const val TAG = "SelfControlHttp"
     const val PORT = 8080
-    /** Cap POST body (bytes). Self-Control JSON is small; avoid OOM on bad clients. */
+    /** Cap POST body JSON (bytes). Self-Control JSON is small; avoid OOM on bad clients. */
     private const val MAX_POST_BODY_BYTES = 1_048_576
+    /** Cap APK upload (bytes) — khớp AppApkUpdater.MAX_APK_BYTES. */
+    private const val MAX_APK_UPLOAD_BYTES = AppApkUpdater.MAX_APK_BYTES
 
     @Volatile private var serverSocket: ServerSocket? = null
     private val running = AtomicBoolean(false)
     private val pool = Executors.newCachedThreadPool()
     @Volatile private var onIdentityChanged: (() -> Unit)? = null
+    @Volatile private var onAiBackendChanged: (() -> Unit)? = null
     @Volatile private var appContext: Context? = null
     private val identityApplyLock = Any()
     @Volatile private var identityApplyScheduled = false
@@ -38,6 +43,20 @@ object SelfControlHttpServer {
 
     fun setOnIdentityChanged(cb: (() -> Unit)?) {
         onIdentityChanged = cb
+    }
+
+    fun setOnAiBackendChanged(cb: (() -> Unit)?) {
+        onAiBackendChanged = cb
+    }
+
+    private fun scheduleAiBackendChanged() {
+        pool.execute {
+            try {
+                onAiBackendChanged?.invoke()
+            } catch (e: Exception) {
+                Log.e(TAG, "onAiBackendChanged: ${e.message}", e)
+            }
+        }
     }
 
     /** Defer ApplyDeviceIdentity so HTTP can finish first; coalesce rapid POSTs. */
@@ -82,38 +101,47 @@ object SelfControlHttpServer {
         }
     }
 
-    /** Chỉ process chính bind :8080 — process phụ (:speech) bind sẽ luôn EADDRINUSE. */
-    private fun isMainProcess(context: Context): Boolean {
-        val name = try {
+    /** Tên process hiện tại (vd. package hoặc package:speech). */
+    private fun currentProcessName(context: Context): String {
+        return try {
             java.io.File("/proc/self/cmdline").readText().trim('\u0000', ' ', '\n')
+                .ifBlank { context.packageName }
         } catch (_: Exception) {
-            return true
+            context.packageName
         }
-        return name.isEmpty() || name == context.packageName
     }
 
+    /**
+     * Bind :8080 trên process sống lâu (:speech) — process chính thường bị ROM kill
+     * → mất HTTP → UI "Failed to fetch". Nếu process khác đã bind thì bỏ qua (EADDRINUSE).
+     */
     fun start(context: Context) {
-        if (!isMainProcess(context)) return
         SelfControlStore.init(context)
         WakeEngineSettings.init(context)
+        AppApkUpdater.init(context)
         appContext = context.applicationContext
         SelfControlCameraMjpeg.init(context)
         SelfControlIntercom.init(context)
         SelfControlTunnelBridge.init(context)
         SelfControlQuickShare.init(context)
         SelfControlGameSpeak.init(context)
+        try {
+            SystemSoundSettings.init(context)
+        } catch (_: Exception) {
+        }
         if (SelfControlStore.getTunnelRelayUrl().isNotEmpty()) {
             SelfControlTunnelBridge.start()
         }
         if (!running.compareAndSet(false, true)) {
-            Log.i(TAG, "already running on :$PORT")
+            Log.i(TAG, "already running on :$PORT (in-process)")
             return
         }
+        val proc = currentProcessName(context)
         pool.execute {
             try {
                 val ss = ServerSocket(PORT)
                 serverSocket = ss
-                Log.i(TAG, "Self-Control HTTP listening 0.0.0.0:$PORT url=${configUrl()}")
+                Log.i(TAG, "Self-Control HTTP listening 0.0.0.0:$PORT proc=$proc url=${configUrl()}")
                 while (running.get()) {
                     try {
                         val sock = ss.accept()
@@ -122,8 +150,12 @@ object SelfControlHttpServer {
                         if (running.get()) Log.w(TAG, "accept: ${e.message}")
                     }
                 }
+            } catch (e: java.net.BindException) {
+                // Process kia đang giữ :8080 — OK, không coi là lỗi chết server.
+                Log.i(TAG, "bind :$PORT EADDRINUSE (process khác đang serve) proc=$proc")
+                running.set(false)
             } catch (e: Exception) {
-                Log.e(TAG, "bind :$PORT failed: ${e.message}", e)
+                Log.e(TAG, "bind :$PORT failed proc=$proc: ${e.message}", e)
                 running.set(false)
             }
         }
@@ -175,22 +207,25 @@ object SelfControlHttpServer {
     private fun handleClient(sock: Socket) {
         try {
             sock.soTimeout = 15_000
-            val input = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
-            val requestLine = input.readLine() ?: return
-            val parts = requestLine.split(" ")
+            val rawIn = sock.getInputStream()
+            val headersText = readHttpHeaders(rawIn) ?: return
+            val headerLines = headersText.split("\r\n")
+            if (headerLines.isEmpty()) return
+            val parts = headerLines[0].split(" ")
             if (parts.size < 2) return
             val method = parts[0].uppercase()
-            val path = parts[1].substringBefore('?')
-            var contentLength = 0
+            val pathAndQuery = parts[1]
+            val path = pathAndQuery.substringBefore('?')
+            val query = pathAndQuery.substringAfter('?', "")
+            var contentLength = 0L
             var upgrade = ""
             var wsKey = ""
-            var line: String?
-            while (true) {
-                line = input.readLine() ?: break
-                if (line.isEmpty()) break
+            for (i in 1 until headerLines.size) {
+                val line = headerLines[i]
+                if (line.isEmpty()) continue
                 val lower = line.lowercase()
                 if (lower.startsWith("content-length:")) {
-                    contentLength = lower.substringAfter(':').trim().toIntOrNull() ?: 0
+                    contentLength = lower.substringAfter(':').trim().toLongOrNull() ?: 0L
                 } else if (lower.startsWith("upgrade:")) {
                     upgrade = lower.substringAfter(':').trim()
                 } else if (lower.startsWith("sec-websocket-key:")) {
@@ -218,6 +253,28 @@ object SelfControlHttpServer {
                 return
             }
 
+            // Upload APK (binary) — timeout dài hơn
+            if (method == "POST" && path == "/api/app_update/upload") {
+                sock.soTimeout = 10 * 60_000
+                if (contentLength <= 0L || contentLength > MAX_APK_UPLOAD_BYTES) {
+                    writeResponse(
+                        sock.getOutputStream(), 400, "application/json; charset=utf-8",
+                        """{"success":false,"error":"APK size invalid (1 byte … ${MAX_APK_UPLOAD_BYTES / 1024 / 1024} MB)"}"""
+                    )
+                    return
+                }
+                val apkBytes = readExact(rawIn, contentLength.toInt())
+                val fileName = queryParam(query, "name") ?: "upload.apk"
+                val resp = AppApkUpdater.startUploadInstall(apkBytes, fileName)
+                writeResponse(
+                    sock.getOutputStream(),
+                    if (resp.optBoolean("success") || resp.optBoolean("started")) 200 else 400,
+                    "application/json; charset=utf-8",
+                    resp.toString()
+                )
+                return
+            }
+
             val body = if (contentLength > 0) {
                 if (contentLength > MAX_POST_BODY_BYTES) {
                     writeResponse(
@@ -228,15 +285,7 @@ object SelfControlHttpServer {
                     )
                     return
                 }
-                // Content-Length is bytes; Self-Control JSON is ASCII-safe so char read is OK.
-                val buf = CharArray(contentLength)
-                var read = 0
-                while (read < buf.size) {
-                    val n = input.read(buf, read, buf.size - read)
-                    if (n < 0) break
-                    read += n
-                }
-                String(buf, 0, read)
+                String(readExact(rawIn, contentLength.toInt()), Charsets.UTF_8)
             } else ""
 
             when {
@@ -245,11 +294,46 @@ object SelfControlHttpServer {
                     val html = loadHtml()
                     writeResponse(sock.getOutputStream(), 200, "text/html; charset=utf-8", html)
                 }
+                // User lỡ dán API key lên thanh địa chỉ → /sk-proj-… — đưa về trang chính + cảnh báo.
+                method == "GET" && looksLikePastedApiKeyPath(path) -> {
+                    Log.w(TAG, "GET path giống API key — redirect /?pasted_key=1")
+                    writeRedirect(sock.getOutputStream(), "/?pasted_key=1")
+                }
                 method == "GET" && path == "/self_control.css" -> {
                     writeAsset(sock, "self_control.css", "text/css; charset=utf-8")
                 }
+                method == "GET" && path == "/wireos_ai.css" -> {
+                    writeAsset(sock, "wireos_ai.css", "text/css; charset=utf-8")
+                }
+                method == "GET" && path == "/wireos_style.css" -> {
+                    writeAsset(sock, "wireos_style.css", "text/css; charset=utf-8")
+                }
+                method == "GET" && path == "/wireos_wing.css" -> {
+                    writeAsset(sock, "wireos_wing.css", "text/css; charset=utf-8")
+                }
                 method == "GET" && path == "/self_control_i18n.js" -> {
                     writeAsset(sock, "self_control_i18n.js", "application/javascript; charset=utf-8")
+                }
+                method == "GET" && path == "/mini-brand.png" -> {
+                    writeAsset(sock, "mini-brand.png", "image/png")
+                }
+                method == "GET" && path == "/favicon.ico" -> {
+                    writeAsset(sock, "mini-brand.png", "image/png")
+                }
+                method == "GET" && path == "/vector-logo.png" -> {
+                    writeAsset(sock, "vector-logo.png", "image/png")
+                }
+                method == "GET" && path == "/vector-logo.svg" -> {
+                    writeAsset(sock, "vector-logo.svg", "image/svg+xml")
+                }
+                method == "GET" && path == "/fonts/DroidSans.woff" -> {
+                    writeAsset(sock, "fonts/DroidSans.woff", "font/woff")
+                }
+                method == "GET" && path == "/fonts/h1Font.ttf" -> {
+                    writeAsset(sock, "fonts/h1Font.ttf", "font/ttf")
+                }
+                method == "GET" && path == "/fonts/fa-solid-900.woff2" -> {
+                    writeAsset(sock, "fonts/fa-solid-900.woff2", "font/woff2")
                 }
                 method == "GET" && path == "/games" -> {
                     writeResponse(
@@ -292,6 +376,53 @@ object SelfControlHttpServer {
                     )
                     writeResponse(sock.getOutputStream(), 200, "application/json; charset=utf-8", """{"success":true}""")
                 }
+                method == "GET" && path == "/api/ai_backend" -> {
+                    val out = try {
+                        appContext?.let { AiBackendSettings.init(it) }
+                        AiBackendSettings.statusJson()
+                    } catch (e: Exception) {
+                        JSONObject()
+                            .put("success", false)
+                            .put("error", e.message ?: "lỗi đọc AI")
+                            .put("backend", "xiaozhi")
+                            .put("label", "Xiaozhi")
+                            .put("config", JSONObject())
+                    }
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        out.toString()
+                    )
+                }
+                method == "POST" && path == "/api/ai_backend" -> {
+                    val resp = try {
+                        val ctx = appContext
+                        if (ctx == null) {
+                            JSONObject().put("success", false).put("error", "appContext null — chưa init HTTP")
+                        } else {
+                            AiBackendSettings.init(ctx)
+                            val req = JSONObject(body.ifBlank { "{}" })
+                            Log.i(TAG, "POST /api/ai_backend backend=${req.optString("backend")} bodyLen=${body.length}")
+                            AiBackendSettings.applyPatch(req)
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "POST /api/ai_backend: ${e.message}", e)
+                        JSONObject().put("success", false).put("error", e.message ?: "lỗi")
+                    }
+                    if (resp.optBoolean("success", true) && !resp.has("error")) {
+                        scheduleAiBackendChanged()
+                        resp.put("applied", true)
+                        val hint = resp.optString("hint", "")
+                        if (hint.isBlank()) {
+                            resp.put("hint", "Đã đổi AI — đánh thức (Hey Mini) để dùng ngay.")
+                        }
+                    }
+                    writeResponse(
+                        sock.getOutputStream(),
+                        if (resp.optBoolean("success", true) && !resp.has("error")) 200 else 400,
+                        "application/json; charset=utf-8",
+                        resp.toString()
+                    )
+                }
                 method == "GET" && path == "/api/wake_engine" -> {
                     writeResponse(
                         sock.getOutputStream(), 200, "application/json; charset=utf-8",
@@ -321,6 +452,44 @@ object SelfControlHttpServer {
                 method == "POST" && path == "/api/wake_engine" -> {
                     val resp = try {
                         WakeEngineSettings.applyPostJson(JSONObject(body.ifBlank { "{}" }))
+                    } catch (e: Exception) {
+                        JSONObject().put("success", false).put("error", e.message ?: "lỗi")
+                    }
+                    writeResponse(
+                        sock.getOutputStream(),
+                        if (resp.optBoolean("success")) 200 else 400,
+                        "application/json; charset=utf-8",
+                        resp.toString()
+                    )
+                }
+                method == "GET" && path == "/api/system_sound" -> {
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        SystemSoundSettings.statusJson().toString()
+                    )
+                }
+                method == "POST" && path == "/api/system_sound" -> {
+                    val resp = try {
+                        SystemSoundSettings.applyPostJson(JSONObject(body.ifBlank { "{}" }))
+                    } catch (e: Exception) {
+                        JSONObject().put("success", false).put("error", e.message ?: "lỗi")
+                    }
+                    writeResponse(
+                        sock.getOutputStream(),
+                        if (resp.optBoolean("success")) 200 else 400,
+                        "application/json; charset=utf-8",
+                        resp.toString()
+                    )
+                }
+                method == "GET" && path == "/api/idle_nudge" -> {
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        IdleNudgeSettings.statusJson().toString()
+                    )
+                }
+                method == "POST" && path == "/api/idle_nudge" -> {
+                    val resp = try {
+                        IdleNudgeSettings.applyPostJson(JSONObject(body.ifBlank { "{}" }))
                     } catch (e: Exception) {
                         JSONObject().put("success", false).put("error", e.message ?: "lỗi")
                     }
@@ -362,21 +531,83 @@ object SelfControlHttpServer {
                         XiaozhiDns.testJson().toString()
                     )
                 }
+                method == "GET" && path == "/api/app_update" -> {
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        AppApkUpdater.statusJson().toString()
+                    )
+                }
+                method == "POST" && path == "/api/app_update/check" -> {
+                    val repo = try {
+                        JSONObject(body.ifBlank { "{}" }).optString("github_repo").ifBlank { null }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val resp = AppApkUpdater.checkGithubBlocking(repo)
+                    writeResponse(
+                        sock.getOutputStream(),
+                        if (resp.optBoolean("success", true) && !resp.has("error")) 200 else 400,
+                        "application/json; charset=utf-8",
+                        resp.toString()
+                    )
+                }
+                method == "POST" && path == "/api/app_update/github" -> {
+                    val repo = try {
+                        JSONObject(body.ifBlank { "{}" }).optString("github_repo").ifBlank { null }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val resp = AppApkUpdater.startGithubUpdate(repo)
+                    writeResponse(
+                        sock.getOutputStream(),
+                        if (resp.optBoolean("success") || resp.optBoolean("started")) 200 else 400,
+                        "application/json; charset=utf-8",
+                        resp.toString()
+                    )
+                }
                 method == "GET" && path == "/api/config" -> {
-                    val json = SelfControlStore.buildGetConfigJson().toString()
-                    writeResponse(sock.getOutputStream(), 200, "application/json; charset=utf-8", json)
+                    val json = SelfControlStore.buildGetConfigJson()
+                    val ctx = appContext
+                    if (ctx != null) {
+                        try {
+                            val id = com.ubtrobot.mini.speech.framework.demo.XiaozhiDeviceIdentityStore.getOrCreate(ctx)
+                            json.put("client_id", id.clientId)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "config client_id: ${e.message}")
+                        }
+                    }
+                    writeResponse(sock.getOutputStream(), 200, "application/json; charset=utf-8", json.toString())
                 }
                 method == "POST" && path == "/api/config" -> {
-                    val result = try {
-                        SelfControlStore.applyPostConfig(JSONObject(body.ifBlank { "{}" }))
+                    val bodyJson = JSONObject(body.ifBlank { "{}" })
+                    var result = try {
+                        SelfControlStore.applyPostConfig(bodyJson)
                     } catch (e: Exception) {
                         SelfControlStore.SaveResult(false, false, e.message)
                     }
+                    var clientChanged = false
+                    val ctx = appContext
+                    if (result.success && ctx != null && bodyJson.has("client_id")) {
+                        try {
+                            val before = com.ubtrobot.mini.speech.framework.demo.XiaozhiDeviceIdentityStore.getOrCreate(ctx).clientId
+                            val after = com.ubtrobot.mini.speech.framework.demo.XiaozhiDeviceIdentityStore
+                                .setClientId(ctx, bodyJson.optString("client_id", "")).clientId
+                            clientChanged = !before.equals(after, ignoreCase = true)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "config set client_id: ${e.message}")
+                        }
+                    }
+                    val identityChanged = result.identityChanged || clientChanged
                     val resp = JSONObject().apply {
                         put("success", result.success)
                         if (result.error != null) put("error", result.error)
-                        put("identity_changed", result.identityChanged)
+                        put("identity_changed", identityChanged)
                         put("device_id", SelfControlStore.resolveDeviceId())
+                        if (ctx != null) {
+                            try {
+                                put("client_id", com.ubtrobot.mini.speech.framework.demo.XiaozhiDeviceIdentityStore.getOrCreate(ctx).clientId)
+                            } catch (_: Exception) { }
+                        }
                     }
                     // Respond first — never block HTTP on dispose/recreate WS session
                     writeResponse(
@@ -385,7 +616,7 @@ object SelfControlHttpServer {
                         "application/json; charset=utf-8",
                         resp.toString()
                     )
-                    if (result.success && result.identityChanged) {
+                    if (result.success && identityChanged) {
                         scheduleIdentityChanged()
                     }
                 }
@@ -408,6 +639,31 @@ object SelfControlHttpServer {
                         JSONObject().put("success", false).put("error", "server chưa sẵn sàng")
                     } else {
                         SelfControlPairing.check(ctx)
+                    }
+                    writeResponse(sock.getOutputStream(), 200, "application/json; charset=utf-8", resp.toString())
+                }
+                // WireOS-style: POST OTA 1 lần → mã 6 số ngay (body: device_id, client_id)
+                method == "POST" && path == "/api/generate_code" -> {
+                    val ctx = appContext
+                    val req = try {
+                        JSONObject(body.ifBlank { "{}" })
+                    } catch (_: Exception) {
+                        JSONObject()
+                    }
+                    val resp = if (ctx == null) {
+                        JSONObject().put("success", false).put("status", "error")
+                            .put("error", "server chưa sẵn sàng")
+                    } else {
+                        try {
+                            SelfControlPairing.generateCode(
+                                ctx,
+                                req.optString("device_id", "").ifBlank { null },
+                                req.optString("client_id", "").ifBlank { null }
+                            )
+                        } catch (e: Exception) {
+                            JSONObject().put("success", false).put("status", "error")
+                                .put("error", e.message ?: "fail")
+                        }
                     }
                     writeResponse(sock.getOutputStream(), 200, "application/json; charset=utf-8", resp.toString())
                 }
@@ -581,6 +837,8 @@ object SelfControlHttpServer {
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"
         "mp3" -> "audio/mpeg"
+        "woff" -> "font/woff"
+        "ttf" -> "font/ttf"
         else -> "application/octet-stream"
     }
 
@@ -611,12 +869,85 @@ object SelfControlHttpServer {
         }
     }
 
+    /** Đọc header HTTP đến CRLF CRLF (không dùng BufferedReader — giữ body binary nguyên). */
+    private fun readHttpHeaders(input: InputStream): String? {
+        val buf = ByteArrayOutputStream(1024)
+        var state = 0
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (buf.size() > 0) String(buf.toByteArray(), Charsets.US_ASCII) else null
+            buf.write(b)
+            when (state) {
+                0 -> state = if (b == '\r'.code) 1 else 0
+                1 -> state = if (b == '\n'.code) 2 else 0
+                2 -> state = if (b == '\r'.code) 3 else 0
+                3 -> if (b == '\n'.code) {
+                    return String(buf.toByteArray(), Charsets.US_ASCII).trimEnd('\r', '\n')
+                } else {
+                    state = 0
+                }
+            }
+            if (buf.size() > 65_536) return null
+        }
+    }
+
+    private fun readExact(input: InputStream, len: Int): ByteArray {
+        val out = ByteArray(len)
+        var off = 0
+        while (off < len) {
+            val n = input.read(out, off, len - off)
+            if (n < 0) break
+            off += n
+        }
+        return if (off == len) out else out.copyOf(off)
+    }
+
+    private fun queryParam(query: String, key: String): String? {
+        if (query.isEmpty()) return null
+        for (part in query.split('&')) {
+            val k = part.substringBefore('=')
+            if (k == key) {
+                return try {
+                    java.net.URLDecoder.decode(part.substringAfter('='), "UTF-8")
+                } catch (_: Exception) {
+                    part.substringAfter('=')
+                }
+            }
+        }
+        return null
+    }
+
+    /** Path kiểu /sk-proj-… /AIza… — user dán nhầm key lên thanh địa chỉ. */
+    private fun looksLikePastedApiKeyPath(path: String): Boolean {
+        val p = path.trim('/').lowercase()
+        if (p.length < 20) return false
+        return p.startsWith("sk-") ||
+            p.startsWith("sk_") ||
+            p.startsWith("aiza") ||
+            p.startsWith("xai-") ||
+            p.startsWith("gsk-") ||
+            p.startsWith("gsk_")
+    }
+
+    private fun writeRedirect(out: OutputStream, location: String) {
+        val headers = buildString {
+            append("HTTP/1.1 302 Found\r\n")
+            append("Location: $location\r\n")
+            append("Content-Length: 0\r\n")
+            append("Connection: close\r\n")
+            append("\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+        out.write(headers)
+        out.flush()
+    }
+
     private fun writeResponse(out: OutputStream, code: Int, contentType: String, body: String) {
         val bytes = body.toByteArray(Charset.forName("UTF-8"))
         val status = when (code) {
             200 -> "200 OK"
             204 -> "204 No Content"
             400 -> "400 Bad Request"
+            302 -> "302 Found"
             else -> "404 Not Found"
         }
         val headers = buildString {
