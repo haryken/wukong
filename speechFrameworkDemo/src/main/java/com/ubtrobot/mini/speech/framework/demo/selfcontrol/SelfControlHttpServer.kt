@@ -160,6 +160,13 @@ object SelfControlHttpServer {
         val proc = currentProcessName(context)
         pool.execute {
             try {
+                // Nếu là process :speech mới, tự dọn process :speech mồ côi cũ hơn (nếu có)
+                // để giải phóng cổng :8080 và thiết bị mic ALSA (tránh treo snd_pcm_open + ANR).
+                if (proc.endsWith(":speech")) {
+                    if (killStaleSpeechProcesses(context) > 0) {
+                        try { Thread.sleep(300) } catch (_: InterruptedException) {}
+                    }
+                }
                 val ss = ServerSocket(PORT)
                 serverSocket = ss
                 Log.i(TAG, "Self-Control HTTP listening 0.0.0.0:$PORT proc=$proc url=${configUrl()}")
@@ -180,6 +187,54 @@ object SelfControlHttpServer {
                 running.set(false)
             }
         }
+    }
+
+    /**
+     * Gọi sớm nhất trong SpeechApplication.onCreate() — nếu process hiện tại là `:speech`,
+     * dọn sạch mọi process `:speech` mồ côi cũ hơn trước khi MicrophoneArrayService gọi snd_pcm_open.
+     */
+    @JvmStatic
+    fun cleanupStaleSpeechIfNeeded(context: Context) {
+        val proc = currentProcessName(context)
+        if (!proc.endsWith(":speech")) return
+        if (killStaleSpeechProcesses(context) > 0) {
+            try { Thread.sleep(250) } catch (_: InterruptedException) {}
+        }
+    }
+
+    /**
+     * Dọn các process `:speech` mồ côi cũ (rơi khỏi ActivityManagerService sau force-stop/update)
+     * đang ôm cổng :8080 và thiết bị mic ALSA. Chỉ giết PID khác cùng UID có cmdline = `<pkg>:speech`.
+     */
+    private fun killStaleSpeechProcesses(context: Context): Int {
+        val myPid = android.os.Process.myPid()
+        val targetCmd = "${context.packageName}:speech"
+        var killed = 0
+        try {
+            val procDir = java.io.File("/proc")
+            val entries = procDir.listFiles() ?: return 0
+            for (entry in entries) {
+                val pid = entry.name.toIntOrNull() ?: continue
+                if (pid == myPid) continue
+                val cmdFile = java.io.File(entry, "cmdline")
+                val cmd = try {
+                    cmdFile.readText(Charsets.US_ASCII).trim('\u0000', ' ', '\n', '\r')
+                } catch (_: Throwable) {
+                    continue
+                }
+                if (cmd == targetCmd) {
+                    Log.w(TAG, "Dọn process :speech mồ côi cũ pid=$pid (myPid=$myPid)")
+                    try {
+                        android.os.Process.killProcess(pid)
+                        killed++
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "killStaleSpeechProcesses: ${t.message}")
+        }
+        return killed
     }
 
     fun stop() {

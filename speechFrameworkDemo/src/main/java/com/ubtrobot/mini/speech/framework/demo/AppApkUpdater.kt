@@ -53,6 +53,7 @@ object AppApkUpdater {
   @Volatile private var app: Context? = null
   @Volatile private var phase = "idle"
   @Volatile private var message = ""
+  @Volatile private var progressPct = -1
   @Volatile private var lastOk = false
   @Volatile private var lastAt = 0L
   @Volatile private var githubRepo = DEFAULT_GITHUB_REPO
@@ -65,7 +66,9 @@ object AppApkUpdater {
   fun init(context: Context) {
     app = context.applicationContext
     ensureReceiver(context.applicationContext)
-    pool.execute { ApkInstallAutoClicker.ensureEnabled(context.applicationContext) }
+    // Không tự bật AccessibilityService lúc khởi động vì ConnectionRecord của Accessibility
+    // làm Android Studio báo "Couldn't terminate previous instance of app".
+    // Ưu tiên Device Owner (cài ngầm 100%, không cần AccessibilityService).
   }
 
   fun statusJson(): JSONObject {
@@ -80,12 +83,16 @@ object AppApkUpdater {
       put("busy", busy.get())
       put("phase", phase)
       put("message", message)
+      put("progress_pct", progressPct)
       put("last_ok", lastOk)
       put("last_at", lastAt)
       put("github_repo", githubRepo)
       put("installed_version_name", pi?.versionName ?: "?")
       put("installed_version_code", pi?.versionCode ?: 0)
+      put("last_update_time", pi?.lastUpdateTime ?: 0L)
+      put("server_pid", android.os.Process.myPid())
       put("can_install_packages", canInstallPackages(ctx))
+      put("device_owner", AppDeviceAdminReceiver.isDeviceOwner(ctx))
       put("auto_click_enabled", isAutoClickerEnabled(ctx))
       put("latest_tag", latestTag)
       put("latest_apk_name", latestApkName)
@@ -221,6 +228,7 @@ object AppApkUpdater {
           totalRead += n
           if (totalRead - lastReport >= 4L * 1024L * 1024L) {
             lastReport = totalRead
+            progressPct = ((totalRead * 100L) / contentLength).toInt().coerceIn(0, 100)
             setPhase(
               "download",
               "Đang nhận APK (${totalRead / 1024 / 1024} / ${contentLength / 1024 / 1024} MB)…"
@@ -307,23 +315,60 @@ object AppApkUpdater {
     }
     eyes("INSTALL")
     setPhase("install", "Đang cài ${apk.name} (${apk.length() / 1024} KB)…")
-    ApkInstallAutoClicker.arm(ctx)
-    val wasRunning = ApkInstallAutoClicker.isRunning(ctx)
-    ApkInstallAutoClicker.ensureEnabled(ctx, forceKickIfNotRunning = true)
-    if (!wasRunning) {
-      try {
-        Thread.sleep(600)
-      } catch (_: InterruptedException) {
-      }
-    }
+    val deviceOwner = AppDeviceAdminReceiver.isDeviceOwner(ctx)
     try {
+      // Dọn các session PackageInstaller cũ bị treo để tránh kẹt & tốn bộ nhớ /data/app/vmdl*.tmp.
+      try {
+        val installer = ctx.packageManager.packageInstaller
+        installer.mySessions.forEach { s ->
+          try {
+            installer.abandonSession(s.sessionId)
+          } catch (_: Exception) {
+          }
+        }
+      } catch (_: Exception) {
+      }
+
+      if (deviceOwner) {
+        // Device Owner: PackageInstaller cài ngầm 100%, không hiện hộp thoại xác nhận trên màn hình.
+        Log.i(TAG, "Device Owner active → silent PackageInstaller install")
+        installViaPackageInstaller(ctx, apk)
+        return true
+      }
+
+      // Chưa có Device Owner: fallback sang Intent + ApkInstallAutoClicker.
+      ApkInstallAutoClicker.arm(ctx)
+      val wasRunning = ApkInstallAutoClicker.isRunning(ctx)
+      ApkInstallAutoClicker.ensureEnabled(ctx, forceKickIfNotRunning = true)
+      if (!wasRunning) {
+        try {
+          Thread.sleep(600)
+        } catch (_: InterruptedException) {
+        }
+      }
+
+      if (Build.VERSION.SDK_INT < 29) {
+        installViaIntent(ctx, apk)
+        setPhase("install", "Đang mở trình cài đặt — xác nhận trên màn hình nếu hiện…")
+        pool.execute {
+          try {
+            Thread.sleep(180_000)
+          } catch (_: InterruptedException) {
+          }
+          if (busy.compareAndSet(true, false) && phase == "install") {
+            fail("Quá thời gian cài APK — thử lại")
+          }
+        }
+        return true
+      }
+
       installViaPackageInstaller(ctx, apk)
       return true
     } catch (e: Exception) {
-      Log.w(TAG, "PackageInstaller fail → Intent: ${e.message}")
+      Log.w(TAG, "install fail → fallback Intent: ${e.message}")
       try {
         installViaIntent(ctx, apk)
-        setPhase("await_user", "Đã mở màn hình cài APK — xác nhận trên robot nếu hiện")
+        setPhase("install", "Đang mở trình cài đặt — robot sẽ tự bấm Cài đặt…")
         return true
       } catch (e2: Exception) {
         fail("Cài APK: ${e2.message}")
@@ -423,7 +468,9 @@ object AppApkUpdater {
             }
             output.write(buf, 0, n)
             if (written % (2 * 1024 * 1024) < n) {
-              setPhase("download", "Đã tải ${written / 1024 / 1024} MB…")
+              progressPct = if (len > 0) ((written * 100L) / len).toInt().coerceIn(0, 100) else -1
+              val pctTxt = if (progressPct >= 0) " ($progressPct%)" else ""
+              setPhase("download", "Đã tải ${written / 1024 / 1024} MB$pctTxt…")
             }
           }
         }
@@ -551,12 +598,15 @@ object AppApkUpdater {
   private fun setPhase(p: String, msg: String) {
     phase = p
     message = msg
+    if (p == "idle" || p == "check") progressPct = -1
+    if (p == "install" || p == "await_user") progressPct = 100
     Log.i(TAG, "[$p] $msg")
   }
 
   private fun ok(msg: String) {
     lastOk = true
     lastAt = System.currentTimeMillis()
+    progressPct = 100
     setPhase("done", msg)
     eyes("OK")
     try {

@@ -110,7 +110,19 @@
 
     <service android:name="org.eclipse.paho.android.service.MqttService" />
 
-    <!-- Cập nhật APK từ web: tự bấm Cài đặt trên PackageInstaller (robot không có màn hình). -->
+    <!-- Device Owner: cài cập nhật APK ngầm 100% qua PackageInstaller (không cần bấm xác nhận). -->
+    <receiver
+        android:name=".AppDeviceAdminReceiver"
+        android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <meta-data
+          android:name="android.app.device_admin"
+          android:resource="@xml/device_admin" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+      </intent-filter>
+    </receiver>
+
+    <!-- Cập nhật APK từ web: tự bấm Cài đặt trên PackageInstaller (fallback nếu chưa set Device Owner). -->
     <service
         android:name=".ApkInstallAutoClicker"
         android:exported="false"

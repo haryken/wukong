@@ -59,6 +59,12 @@ public class SpeechApplication extends AbstractSpeechApplication {
   }
 
   @Override public void onCreate() {
+    try {
+      com.ubtrobot.mini.speech.framework.demo.selfcontrol.SelfControlHttpServer
+          .cleanupStaleSpeechIfNeeded(this);
+    } catch (Throwable t) {
+      Log.w(TAG_APP, "cleanupStaleSpeech: " + t.getMessage());
+    }
     super.onCreate();
     try {
       com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.INSTANCE.init(this);

@@ -701,6 +701,15 @@
                 <li>Sau khi cài xong nên tắt nguồn robot rồi bật lại (Master / mic stock).</li>
             </ol></div>
             <div class="live-status" id="update_status">Đang tải…</div>
+            <div class="update-progress" id="update_progress_wrap" hidden>
+                <div class="update-progress-head">
+                    <span id="update_progress_label">Đang chuẩn bị…</span>
+                    <span class="update-progress-pct" id="update_progress_pct">0%</span>
+                </div>
+                <div class="update-progress-bar">
+                    <div class="update-progress-fill" id="update_progress_fill"></div>
+                </div>
+            </div>
 
             <label for="update_github_repo">Repo GitHub (owner/name)</label>
             <input type="text" id="update_github_repo" class="wake-key" value="haryken/wukong" autocomplete="off" spellcheck="false">
@@ -715,7 +724,8 @@
     </div>
 
     <div class="sc-confirm" id="sc_confirm" hidden>
-        <div class="sc-confirm-box" role="dialog" aria-modal="true" aria-labelledby="sc_confirm_msg">
+        <div class="sc-confirm-box" role="dialog" aria-modal="true" aria-labelledby="sc_confirm_title">
+            <div class="sc-confirm-title" id="sc_confirm_title">Xác nhận</div>
             <p id="sc_confirm_msg"></p>
             <div class="sc-confirm-actions">
                 <button type="button" class="btn wake-btn-cancel" id="sc_confirm_cancel">Huỷ</button>
@@ -1961,15 +1971,51 @@
         }
 
         let updatePollTimer = null;
+        let updateUploadActive = false;
+        let updateSawInstallDrop = false;
+        let updateLastStatus = null;
+        let updateBaselineTime = 0;
+        let updateBaselinePid = 0;
+        let updateAwaitComplete = false;
+
+        /** mode: 'normal' | 'indeterminate' | 'done' | 'error' | 'hide' */
+        function updateSetProgress(pct, label, mode) {
+            const wrap = document.getElementById('update_progress_wrap');
+            const fill = document.getElementById('update_progress_fill');
+            const lbl = document.getElementById('update_progress_label');
+            const pctEl = document.getElementById('update_progress_pct');
+            if (!wrap || !fill) return;
+            if (mode === 'hide') {
+                wrap.hidden = true;
+                return;
+            }
+            wrap.hidden = false;
+            fill.classList.remove('is-indeterminate', 'is-done', 'is-error');
+            if (mode === 'indeterminate') {
+                fill.classList.add('is-indeterminate');
+                fill.style.width = '100%';
+                if (pctEl) pctEl.textContent = '…';
+            } else {
+                const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
+                fill.style.width = p + '%';
+                if (mode === 'done') fill.classList.add('is-done');
+                else if (mode === 'error') fill.classList.add('is-error');
+                if (pctEl) pctEl.textContent = p + '%';
+            }
+            if (lbl && label) lbl.textContent = label;
+        }
 
         function updateRenderStatus(d) {
+            updateLastStatus = d;
             const el = document.getElementById('update_status');
             if (!el) return;
             let txt = 'Bản đang chạy: v' + (d.installed_version_name || '?')
                 + ' (code ' + (d.installed_version_code || '?') + ')';
-            txt += d.can_install_packages === false
-                ? ' · ⚠️ Chưa có quyền cài nguồn lạ'
-                : ' · Quyền cài OK';
+            txt += d.device_owner
+                ? ' · ✅ Cài ngầm OK'
+                : (d.can_install_packages === false
+                    ? ' · ⚠️ Chưa có quyền cài nguồn lạ'
+                    : ' · Quyền cài OK');
             txt += ' · Trạng thái: ' + (d.phase || '?');
             if (d.message) txt += ' — ' + d.message;
             if (d.latest_tag) {
@@ -1981,6 +2027,18 @@
                 const inp = document.getElementById('update_github_repo');
                 if (inp && !inp.dataset.touched) inp.value = d.github_repo;
             }
+            if (!updateUploadActive) {
+                if (d.phase === 'download') {
+                    const p = typeof d.progress_pct === 'number' && d.progress_pct >= 0 ? d.progress_pct : 0;
+                    updateSetProgress(p, d.message || 'Đang tải APK…', p > 0 ? 'normal' : 'indeterminate');
+                } else if (d.phase === 'install' || d.phase === 'await_user') {
+                    updateSetProgress(100, d.message || '⚙️ Đang cài trên robot…', 'indeterminate');
+                } else if (d.phase === 'done') {
+                    updateSetProgress(100, '✅ ' + (d.message || 'Cập nhật thành công'), 'done');
+                } else if (d.phase === 'error' || d.phase === 'need_permission') {
+                    updateSetProgress(100, '❌ ' + (d.message || 'Cập nhật lỗi'), 'error');
+                }
+            }
         }
 
         function updateSetBusy(busy) {
@@ -1990,24 +2048,55 @@
             });
         }
 
+        function updateCaptureBaseline() {
+            const d = updateLastStatus || {};
+            updateBaselineTime = Number(d.last_update_time || 0);
+            updateBaselinePid = Number(d.server_pid || 0);
+            updateAwaitComplete = true;
+            updateSawInstallDrop = false;
+        }
+
         function updateStartPoll() {
             clearTimeout(updatePollTimer);
             const tick = async () => {
                 try {
-                    const d = await (await fetch('/api/app_update')).json();
+                    const d = await (await fetch('/api/app_update', { cache: 'no-store' })).json();
+                    const updatedByTime = updateBaselineTime > 0 && Number(d.last_update_time || 0) > updateBaselineTime;
+                    const updatedByPid = updateBaselinePid > 0 && Number(d.server_pid || 0) > 0 && Number(d.server_pid) !== updateBaselinePid;
+                    const restarted = updateAwaitComplete && !d.busy && (
+                        d.phase === 'done' ||
+                        updatedByTime ||
+                        updatedByPid ||
+                        (updateSawInstallDrop && d.phase === 'idle') ||
+                        d.phase === 'idle'
+                    );
+                    if (restarted) {
+                        updateAwaitComplete = false;
+                        updateSawInstallDrop = false;
+                        updateSetBusy(false);
+                        updateRenderStatus(d);
+                        updateSetProgress(100, '✅ Cập nhật thành công — robot đã khởi động lại!', 'done');
+                        showToast('✅ Robot đã cập nhật và khởi động lại!');
+                        return;
+                    }
                     updateRenderStatus(d);
                     if (d.busy) {
                         updateSetBusy(true);
-                        updatePollTimer = setTimeout(tick, 1500);
+                        updatePollTimer = setTimeout(tick, 1200);
+                    } else if (d.phase === 'error' || d.phase === 'need_permission') {
+                        updateAwaitComplete = false;
+                        updateSetBusy(false);
                     } else {
                         updateSetBusy(false);
                         const sec = document.getElementById('bot-update');
                         if (sec && sec.classList.contains('open') && (d.phase === 'install' || d.phase === 'download')) {
-                            updatePollTimer = setTimeout(tick, 2000);
+                            updatePollTimer = setTimeout(tick, 1500);
                         }
                     }
                 } catch (_) {
-                    updatePollTimer = setTimeout(tick, 3000);
+                    updateSawInstallDrop = true;
+                    updateSetProgress(100, '🔄 Robot đang cài và khởi động lại app…', 'indeterminate');
+                    updatePollTimer = setTimeout(tick, 2000);
                 }
             };
             tick();
@@ -2047,10 +2136,12 @@
 
         async function startGithubUpdate() {
             const ok = await scConfirm(
-                'Tải APK từ GitHub và cài lên robot?\nMắt sẽ hiện DOWNLOAD → INSTALL.\nCó thể cần xác nhận trên màn hình robot.',
-                'Cập nhật'
+                'Tải APK mới nhất từ GitHub và cài lên robot?\nMắt robot sẽ hiện DOWNLOAD → INSTALL rồi tự khởi động lại.',
+                'Cập nhật ngay',
+                { title: '⬆️ Cập nhật từ GitHub', primary: true }
             );
             if (!ok) return;
+            updateCaptureBaseline();
             updateSetBusy(true);
             try {
                 const repo = (document.getElementById('update_github_repo').value || '').trim();
@@ -2089,12 +2180,17 @@
                 return;
             }
             const mb = (file.size / (1024 * 1024)).toFixed(1);
-            const ok = window.confirm(
-                'Cài file "' + file.name + '" (' + mb + ' MB) lên robot?\nMắt robot sẽ hiện DOWNLOAD → INSTALL rồi tự khởi động lại.'
+            const ok = await scConfirm(
+                'Cài file "' + file.name + '" (' + mb + ' MB) lên robot?\nMắt robot sẽ hiện DOWNLOAD → INSTALL rồi tự khởi động lại.',
+                'Cài APK',
+                { title: '⬆️ Cài cập nhật OS', primary: true }
             );
             if (!ok) return;
+            updateCaptureBaseline();
             updateSetBusy(true);
+            updateUploadActive = true;
             if (st) st.textContent = '⏳ Đang gửi APK lên robot (0% · 0 / ' + mb + ' MB)…';
+            updateSetProgress(0, 'Đang gửi APK lên robot (0 / ' + mb + ' MB)…', 'normal');
             try {
                 const name = encodeURIComponent(file.name);
                 const result = await new Promise((resolve, reject) => {
@@ -2102,11 +2198,15 @@
                     xhr.open('POST', '/api/app_update/upload?name=' + name, true);
                     xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
                     xhr.upload.onprogress = (ev) => {
-                        if (ev.lengthComputable && st) {
+                        if (ev.lengthComputable) {
                             const pct = Math.min(100, Math.round(ev.loaded * 100 / ev.total));
                             const sentMb = (ev.loaded / (1024 * 1024)).toFixed(1);
-                            st.textContent = '⏳ Đang gửi APK lên robot (' + pct + '% · ' + sentMb + ' / ' + mb + ' MB)…';
+                            if (st) st.textContent = '⏳ Đang gửi APK lên robot (' + pct + '% · ' + sentMb + ' / ' + mb + ' MB)…';
+                            updateSetProgress(pct, 'Đang gửi APK lên robot (' + sentMb + ' / ' + mb + ' MB)', 'normal');
                         }
+                    };
+                    xhr.upload.onload = () => {
+                        updateSetProgress(100, '⚙️ Đã gửi xong — robot đang giải nén & cài đặt…', 'indeterminate');
                     };
                     xhr.onload = () => {
                         let d = {};
@@ -2118,18 +2218,24 @@
                     xhr.timeout = 10 * 60 * 1000;
                     xhr.send(file);
                 });
+                updateUploadActive = false;
                 const d = result.data || {};
                 updateRenderStatus(d);
                 if (!result.ok && !d.started) {
-                    if (st) st.textContent = '❌ ' + (d.error || ('Upload thất bại (HTTP ' + result.status + ')'));
+                    const errMsg = d.error || ('Upload thất bại (HTTP ' + result.status + ')');
+                    if (st) st.textContent = '❌ ' + errMsg;
+                    updateSetProgress(100, '❌ ' + errMsg, 'error');
                     showToast('❌ ' + (d.error || 'Upload thất bại'));
                     updateSetBusy(false);
                 } else {
+                    updateSetProgress(100, '⚙️ Đang cài đặt trên robot — tự bấm Cài đặt & khởi động lại…', 'indeterminate');
                     showToast('⏳ Đã gửi xong — robot đang tự cài');
                     updateStartPoll();
                 }
             } catch (err) {
+                updateUploadActive = false;
                 if (st) st.textContent = '❌ Lỗi: ' + err.message;
+                updateSetProgress(100, '❌ ' + err.message, 'error');
                 showToast('Lỗi: ' + err.message);
                 updateSetBusy(false);
             }
@@ -2266,13 +2372,18 @@
                 '🗑️ Đã xoá "' + kw.toLowerCase() + '"');
         }
 
-        function scConfirm(message, okLabel) {
+        function scConfirm(message, okLabel, opts) {
             return new Promise(resolve => {
                 const wrap = document.getElementById('sc_confirm');
+                const titleEl = document.getElementById('sc_confirm_title');
                 const okBtn = document.getElementById('sc_confirm_ok');
                 const cancelBtn = document.getElementById('sc_confirm_cancel');
+                const o = opts || {};
+                if (titleEl) titleEl.textContent = o.title || 'Xác nhận';
                 document.getElementById('sc_confirm_msg').textContent = message;
                 okBtn.textContent = okLabel || 'OK';
+                okBtn.classList.toggle('sc-confirm-ok-primary', !!o.primary);
+                okBtn.classList.toggle('btn-stop', !o.primary);
                 const done = (result) => {
                     wrap.hidden = true;
                     okBtn.onclick = cancelBtn.onclick = wrap.onclick = null;
@@ -2285,7 +2396,7 @@
                 wrap.onclick = (e) => { if (e.target === wrap) done(false); };
                 document.addEventListener('keydown', onKey);
                 wrap.hidden = false;
-                cancelBtn.focus();
+                (o.primary ? okBtn : cancelBtn).focus();
             });
         }
 
