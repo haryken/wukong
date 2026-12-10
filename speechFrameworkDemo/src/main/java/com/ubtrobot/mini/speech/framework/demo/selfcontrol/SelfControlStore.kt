@@ -16,11 +16,19 @@ object SelfControlStore {
     /** Server tìm/stream nhạc mặc định (kytuoi YouTube API). */
     const val DEFAULT_MUSIC_SERVER = "https://youtube.kytuoi.com"
 
-    @Volatile private var prefs: SharedPreferences? = null
+    @Volatile private var appCtx: Context? = null
+
+    /**
+     * Web :8080 ghi ở process `:speech`, AI đọc ở process chính: MODE_MULTI_PROCESS buộc
+     * đọc lại file khi process kia vừa ghi (MODE_PRIVATE cache mãi tới khi restart app).
+     */
+    @Suppress("DEPRECATION")
+    private val prefs: SharedPreferences?
+        get() = appCtx?.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS)
 
     fun init(context: Context) {
-        if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (appCtx != null) return
+        appCtx = context.applicationContext
         // Boot: khóa pool → random lại MAC theo giọng đang chọn
         val idx = getPresetMacIdx()
         if (SelfControlPresets.courseUsesMacPool(idx)) {
@@ -94,7 +102,7 @@ object SelfControlStore {
     fun isIdleNudgeEnabled(): Boolean = prefs?.getBoolean("idle_nudge_enabled", true) ?: true
 
     fun setIdleNudgeEnabled(on: Boolean) {
-        sp().edit().putBoolean("idle_nudge_enabled", on).apply()
+        sp().edit().putBoolean("idle_nudge_enabled", on).commit()
     }
 
     fun getIdleNudgeSec(): Int {
@@ -103,7 +111,7 @@ object SelfControlStore {
     }
 
     fun setIdleNudgeSec(sec: Int) {
-        sp().edit().putInt("idle_nudge_sec", sec.coerceIn(10, 180)).apply()
+        sp().edit().putInt("idle_nudge_sec", sec.coerceIn(10, 180)).commit()
     }
 
     /** Chào khi cam thấy người (faceDetect). Mặc định tắt. */
@@ -115,7 +123,8 @@ object SelfControlStore {
 
     /** Phút giữa 2 lần chào; -1 = dùng mặc định 5; 0 = không chờ (vẫn cần absence 60s). */
     fun getFaceGreetEveryMin(): Int {
-        if (prefs == null || !prefs!!.contains("face_greet_every_min")) return -1
+        val p = prefs
+        if (p == null || !p.contains("face_greet_every_min")) return -1
         return prefs!!.getInt("face_greet_every_min", 5)
     }
 

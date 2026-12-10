@@ -36,6 +36,11 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- Cập nhật APK từ web :8080 (GitHub / upload) -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- Cấp 1 lần: adb shell pm grant <pkg> android.permission.WRITE_SECURE_SETTINGS
+       → app tự bật lại ApkInstallAutoClicker (Android gỡ khỏi danh sách khi app bị force-stop). -->
+  <uses-permission
+      android:name="android.permission.WRITE_SECURE_SETTINGS"
+      tools:ignore="ProtectedPermissions" />
 
   <application
       android:usesCleartextTraffic="true"
@@ -104,6 +109,19 @@
         android:exported="false" />
 
     <service android:name="org.eclipse.paho.android.service.MqttService" />
+
+    <!-- Cập nhật APK từ web: tự bấm Cài đặt trên PackageInstaller (robot không có màn hình). -->
+    <service
+        android:name=".ApkInstallAutoClicker"
+        android:exported="false"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data
+          android:name="android.accessibilityservice"
+          android:resource="@xml/apk_install_accessibility" />
+    </service>
 
     <provider
         android:name="androidx.core.content.FileProvider"

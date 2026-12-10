@@ -170,6 +170,8 @@ class DirectAiSessionManager(
     @Volatile private var geminiTtsFromOutputTx = false
     /** Gemini đang stream audio lượt này (chưa turnComplete) — player hụt buffer không được mở mic. */
     @Volatile private var geminiTurnStreaming = false
+    /** Chạm đầu / hey mini cắt ngang lượt đang stream: bỏ audio còn lại của lượt cũ tới turnComplete. */
+    @Volatile private var geminiDiscardStaleTurn = false
     /** STT lượt này chỉ là `<noise>` → bỏ audio trả lời ("không nghe rõ"). */
     @Volatile private var geminiSuppressTurn = false
     @Volatile private var geminiEmotionAppliedThisTurn = false
@@ -267,6 +269,7 @@ class DirectAiSessionManager(
     }
 
     override fun forceStopPlaybackForHeyMini() {
+        if (backend == AiBackend.GEMINI && geminiTurnStreaming) geminiDiscardStaleTurn = true
         stopPlayerNow()
         responding = false
     }
@@ -299,6 +302,7 @@ class DirectAiSessionManager(
             com.ubtrobot.mini.speech.framework.demo.IdleAmbientSkillScheduler.noteCommunicating()
         } catch (_: Throwable) {
         }
+        if (backend == AiBackend.GEMINI && geminiTurnStreaming) geminiDiscardStaleTurn = true
         stopPlayerNow()
         responding = false
         listening = false
@@ -358,6 +362,8 @@ class DirectAiSessionManager(
                 return@postDelayed
             }
             Log.w(TAG, "[$backend] greet fallback ${GREET_MIC_FALLBACK_MS}ms → mic ON")
+            // dispatchDetectText đặt responding=true; giữ nguyên thì sendPcmFrameFromJava bỏ mọi frame.
+            responding = false
             openMicAfterTts("greet-fallback")
             onTtsStoppedRestartMic?.invoke()
         }, GREET_MIC_FALLBACK_MS)
@@ -579,6 +585,7 @@ class DirectAiSessionManager(
         clearGeminiPreroll()
         // Socket chết bất thường có thể còn treo phía server → resume bằng handle cũ bị 1008.
         geminiResumeHandle = ""
+        geminiDiscardStaleTurn = false
         // Giữ geminiSttBuf / pendingRecoverUtterance — cần để recover lượt nói.
         synchronized(geminiTranscriptLock) {
             geminiTtsBuf.setLength(0)
@@ -1565,6 +1572,7 @@ class DirectAiSessionManager(
             }
         }
         if (sc.optBoolean("interrupted")) {
+            geminiDiscardStaleTurn = false
             geminiSuppressTurn = false
             geminiEmotionAppliedThisTurn = false
             flushGeminiTranscripts("interrupted")
@@ -1597,6 +1605,7 @@ class DirectAiSessionManager(
                     val inline = p.optJSONObject("inlineData") ?: continue
                     val data = inline.optString("data")
                     if (data.isBlank()) continue
+                    if (geminiDiscardStaleTurn) continue
                     val pcm = Base64.decode(data, Base64.DEFAULT)
                     if (pcm.isEmpty()) continue
                     val mime = inline.optString("mimeType")
@@ -1639,6 +1648,16 @@ class DirectAiSessionManager(
             // WireOS: IN_PROGRESS = tool/reply vẫn chạy — đừng mở mic.
             if (sc.optString("interactionStatus") == "IN_PROGRESS") {
                 Log.i(TAG, "[Gemini] turnComplete IN_PROGRESS — giữ TTS")
+                return
+            }
+            if (geminiDiscardStaleTurn) {
+                // Lượt cũ bị chạm đầu cắt ngang: lượt chào mới đang chờ — không mở mic theo lượt cũ.
+                geminiDiscardStaleTurn = false
+                geminiTurnStreaming = false
+                geminiSuppressTurn = false
+                geminiEmotionAppliedThisTurn = false
+                flushGeminiTranscripts("turnComplete (lượt cũ bị ngắt)")
+                Log.i(TAG, "[Gemini] turnComplete lượt cũ (đã ngắt) → bỏ, chờ lượt chào")
                 return
             }
             val suppressed = geminiSuppressTurn
@@ -1811,6 +1830,7 @@ class DirectAiSessionManager(
         // Đóng chủ động (dispose / forceReconnect) — không schedule reconnect từ onClosed.
         cancelWsReconnect()
         if (reason != "goAway") geminiResumeHandle = ""
+        geminiDiscardStaleTurn = false
         val s = ws
         ws = null
         channelOpen = false

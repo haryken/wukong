@@ -170,7 +170,6 @@ class DirectAiPcmPlayer(
             Log.w(TAG, "play: ${e.message}")
             return
         }
-        var first = true
         var idleMs = 0L
         while (!disposed.get()) {
             val chunk = queue.poll(40, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -201,9 +200,9 @@ class DirectAiPcmPlayer(
                 if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
             } catch (_: Exception) {
             }
-            if (first) {
-                first = false
-                started.set(true)
+            // forceStop() hạ started nhưng worker vẫn sống — câu kế tiếp phải báo start lại,
+            // nếu không isPlaying()=false suốt câu và onStopped không bao giờ tới (mic không mở).
+            if (started.compareAndSet(false, true)) {
                 try {
                     onStarted?.invoke()
                 } catch (_: Exception) {

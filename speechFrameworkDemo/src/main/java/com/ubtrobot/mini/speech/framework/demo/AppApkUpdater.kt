@@ -64,6 +64,7 @@ object AppApkUpdater {
   fun init(context: Context) {
     app = context.applicationContext
     ensureReceiver(context.applicationContext)
+    pool.execute { ApkInstallAutoClicker.ensureEnabled(context.applicationContext) }
   }
 
   fun statusJson(): JSONObject {
@@ -84,6 +85,7 @@ object AppApkUpdater {
       put("installed_version_name", pi?.versionName ?: "?")
       put("installed_version_code", pi?.versionCode ?: 0)
       put("can_install_packages", canInstallPackages(ctx))
+      put("auto_click_enabled", isAutoClickerEnabled(ctx))
       put("latest_tag", latestTag)
       put("latest_apk_name", latestApkName)
       put("latest_apk_url", latestApkUrl)
@@ -223,6 +225,8 @@ object AppApkUpdater {
     }
     eyes("INSTALL")
     setPhase("install", "Đang cài ${apk.name} (${apk.length() / 1024} KB)…")
+    ApkInstallAutoClicker.ensureEnabled(ctx)
+    ApkInstallAutoClicker.arm(ctx)
     try {
       installViaPackageInstaller(ctx, apk)
       return true
@@ -366,8 +370,17 @@ object AppApkUpdater {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       ctx.packageManager.canRequestPackageInstalls()
     } else {
-      true
+      // Android ≤7: công tắc "Unknown sources" toàn máy (robot mặc định tắt → installer chặn im lặng).
+      @Suppress("DEPRECATION")
+      Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1
     }
+  }
+
+  private fun isAutoClickerEnabled(ctx: Context?): Boolean {
+    if (ctx == null) return false
+    val enabled = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+      ?: return false
+    return enabled.contains("${ctx.packageName}/${ApkInstallAutoClicker::class.java.name}")
   }
 
   private fun ensureInstallPermission(ctx: Context): Boolean {
@@ -385,7 +398,10 @@ object AppApkUpdater {
     } catch (e: Exception) {
       Log.w(TAG, "open unknown sources: ${e.message}")
     }
-    fail("Thiếu quyền cài APK — bật Allow from this source rồi bấm lại")
+    fail(
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) "Thiếu quyền cài APK — bật Allow from this source rồi bấm lại"
+      else "Robot chặn cài app ngoài — chạy: adb shell settings put secure install_non_market_apps 1"
+    )
     return false
   }
 
@@ -403,6 +419,9 @@ object AppApkUpdater {
   private val installReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent == null) return
+      // Cả process chính lẫn :speech đều đăng ký receiver — chỉ process đã khởi động cài mới xử lý,
+      // tránh mở màn hình xác nhận 2 lần.
+      if (!busy.get()) return
       val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
       val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
       when (status) {
