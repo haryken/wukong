@@ -11,9 +11,15 @@ import com.ubtrobot.mini.speech.framework.demo.MiniRobotActionInvoker
 object DirectAiEmotion {
     private const val TAG = "DirectAiEmotion"
 
+    // Android ICU regex: không dùng `[:=]` (ICU hiểu `[:` là POSIX class) hay dash Unicode trong `[...]`.
     /** `[emo:happy]` / `[emotion: thinking]` — bỏ khỏi câu nói TTS. */
     private val TAG_RE =
-        Regex("""(?i)\[\s*(?:emo|emotion)\s*[:=]\s*([a-zA-Z0-9_]+)\s*]""")
+        Regex("""(?i)\[\s*(?:emo|emotion)\s*(?::|=)\s*([a-zA-Z0-9_]+)\s*\]""")
+    private val SPILL_PREFIX_RE =
+        Regex("""(?i)^\s*(?:emo(?:tion)?\s*(?::|=)?\s*)([a-zA-Z_]{3,20})\b\s*(?:,|\.|:|-|\u2013|\u2014)?\s*""")
+    private val SPILL_WORD_RE =
+        Regex("""(?i)^\s*([a-zA-Z_]{3,20})\s*(?:,|\.|:|-|\u2013|\u2014)\s+""")
+    private val MULTI_SPACE_RE = Regex("""\s{2,}""")
 
     private val KNOWN_EMOTIONS =
         setOf(
@@ -26,15 +32,22 @@ object DirectAiEmotion {
 
     fun parseAndStrip(text: String): Parsed {
         if (text.isBlank()) return Parsed(text, null)
+        return try {
+            parseAndStripUnsafe(text)
+        } catch (t: Throwable) {
+            Log.w(TAG, "parseAndStrip: ${t.message}")
+            Parsed(text, null)
+        }
+    }
+
+    private fun parseAndStripUnsafe(text: String): Parsed {
         var emotion: String? = null
         var clean = TAG_RE.replace(text) { m ->
             if (emotion == null) emotion = m.groupValues[1].trim().lowercase()
             ""
         }
         // Spill không bracket: "emo happy …" / "emotion: thinking …" đầu câu
-        clean = Regex(
-            """(?i)^\s*(?:emo(?:tion)?\s*[:=]?\s*)([a-zA-Z_]{3,20})\b\s*[,.\-–—:]?\s*"""
-        ).replace(clean) { m ->
+        clean = SPILL_PREFIX_RE.replace(clean) { m ->
             val w = m.groupValues[1].lowercase()
             if (w in KNOWN_EMOTIONS) {
                 if (emotion == null) emotion = w
@@ -45,7 +58,7 @@ object DirectAiEmotion {
         }
         // Chỉ mỗi một từ emotion đứng đầu rồi mới nói tiếp
         if (emotion == null) {
-            clean = Regex("""(?i)^\s*([a-zA-Z_]{3,20})\s*[,.\-–—:]\s+""").replace(clean) { m ->
+            clean = SPILL_WORD_RE.replace(clean) { m ->
                 val w = m.groupValues[1].lowercase()
                 if (w in KNOWN_EMOTIONS) {
                     emotion = w
@@ -55,7 +68,7 @@ object DirectAiEmotion {
                 }
             }
         }
-        clean = clean.replace(Regex("""\s{2,}"""), " ").trim()
+        clean = clean.replace(MULTI_SPACE_RE, " ").trim()
         return Parsed(clean, emotion)
     }
 
@@ -106,6 +119,31 @@ object DirectAiEmotion {
             "embarrassed, neutral, …) so the robot moves eyes and arms like Xiaozhi. " +
             "If you cannot call tools, prefix the reply text with [emo:happy] " +
             "(or [emotion:sad], etc.) — never read the bracket tag aloud."
+
+    /** Gemini Live native audio: không có tool emotion — robot tự suy biểu cảm từ transcript. */
+    const val PROMPT_HINT_GEMINI =
+        "Speak naturally and expressively. Never say emotion labels or bracket tags aloud; " +
+            "the robot shows its facial expression automatically from your words."
+
+    private val INFER_RULES: List<Pair<String, List<String>>> =
+        listOf(
+            "sad" to listOf("buồn", "tiếc", "xin lỗi", "sorry", "chia buồn"),
+            "confused" to listOf("không hiểu", "chưa hiểu", "không nghe rõ", "chưa rõ"),
+            "laughing" to listOf("haha", "hihi", "hehe", "buồn cười"),
+            "surprised" to listOf("wow", "thật sao", "thật à", "ngạc nhiên", "trời ơi"),
+            "loving" to listOf("yêu", "thương", "love"),
+            "thinking" to listOf("để mình nghĩ", "để tôi nghĩ", "hmm", "ừm", "suy nghĩ"),
+            "greeting" to listOf("xin chào", "chào bạn", "chào", "hello", "tạm biệt", "bye")
+        )
+
+    /** Gemini: map nhanh biểu cảm từ câu thoại (thay tool self.emotion.show). */
+    fun inferFromSpeech(text: String): String {
+        val t = text.lowercase()
+        for ((emo, keys) in INFER_RULES) {
+            if (keys.any { t.contains(it) }) return emo
+        }
+        return "happy"
+    }
 
     /**
      * OpenAI / Grok Realtime (server TTS từ text tokens):

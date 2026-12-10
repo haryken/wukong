@@ -1,6 +1,7 @@
 package com.ubtrobot.mini.speech.framework.demo.directai
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.util.Log
 import org.json.JSONArray
@@ -11,6 +12,7 @@ import org.json.JSONObject
  */
 object AiBackendSettings {
     private const val TAG = "AiBackendSettings"
+    const val ACTION_CHANGED = "com.ubtrobot.mini.speech.AI_BACKEND_CHANGED"
     private const val PREFS = "ai_backend"
     private const val KEY_BACKEND = "backend"
     private const val KEY_CFG = "openai_json"
@@ -25,6 +27,15 @@ object AiBackendSettings {
                 prefs = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             }
         }
+    }
+
+    /** Process khác (:8080) vừa ghi file prefs — buộc đọc lại từ đĩa. */
+    @Suppress("DEPRECATION")
+    fun reloadFromDisk(ctx: Context) {
+        synchronized(lock) {
+            prefs = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS)
+        }
+        Log.i(TAG, "reloadFromDisk backend=${backend().id} has_key=${hasRequiredKey()}")
     }
 
     private fun p(): SharedPreferences? = prefs
@@ -52,6 +63,17 @@ object AiBackendSettings {
         val ok = sp.edit().putString(KEY_BACKEND, target.id).commit()
         val read = sp.getString(KEY_BACKEND, null)
         Log.i(TAG, "setBackend → ${target.id} commit=$ok readBack=$read")
+    }
+
+    /** Báo process :speech — prefs MODE_PRIVATE không xuyên process. */
+    fun notifySpeechProcess(ctx: Context?) {
+        val c = ctx ?: return
+        try {
+            c.sendBroadcast(Intent(ACTION_CHANGED).setPackage(c.packageName))
+            Log.i(TAG, "notifySpeechProcess ${backend().id}")
+        } catch (e: Exception) {
+            Log.w(TAG, "notifySpeechProcess: ${e.message}")
+        }
     }
 
     fun config(): DirectAiConfig {
@@ -123,13 +145,19 @@ object AiBackendSettings {
             !okKey && AiBackend.isDirect(b) ->
                 "Thiếu API key — robot đang Off, không giao tiếp được. Nhập key rồi Lưu / Áp dụng lại."
             AiBackend.isDirect(b) ->
-                "Đã sẵn sàng — nói Hey Mini để bắt đầu."
+                "Đã sẵn sàng — robot gửi “xin chào” khi Áp dụng."
             else -> ""
+        }
+        val session = try {
+            com.ubtrobot.mini.speech.framework.demo.DemoSpeech.liveVoiceSessionLabel()
+        } catch (_: Exception) {
+            ""
         }
         return JSONObject()
             .put("success", true)
             .put("backend", b.id)
             .put("label", b.label)
+            .put("session", session)
             .put("has_key", okKey)
             .put("hint", hint)
             .put("backends", backends)

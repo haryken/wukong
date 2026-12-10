@@ -17,6 +17,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,14 +39,30 @@ class DirectAiSessionManager(
         private const val TAG = "DirectAiSession"
         private const val RT_RATE = 24000
         private const val MIC_RATE = 16000
-        /** RMS tối thiểu coi là đang nói (không gate gửi PCM — chỉ chốt activityStart/End). */
+        /** RMS tối thiểu coi là đang nói (OpenAI/Grok/Pipeline — Gemini dùng SpeechGate). */
         private const val SPEECH_RMS = 420.0
         private const val SILENCE_MS = 650L
+        /**
+         * Im bao lâu thì coi là nói xong. Model Live mới trả lời ~0.1s nên 800ms hay cắt ngang
+         * khi user ngập ngừng giữa câu.
+         */
+        private const val GEMINI_EOS_MS = 1_200L
         private const val MAX_UTTER_MS = 15_000L
         /** Mute sau ting — che echo speaker→mic, tránh activityStart giả. */
         private const val TING_MIC_MUTE_MS = 900L
-        /** OpenAI/Grok: mute dài hơn — ting + residual loa dễ kích speechSeen giả. Gemini không dùng. */
+        /** OpenAI/Grok: mute dài hơn — ting + residual loa dễ kích speechSeen giả. */
         private const val TING_MIC_MUTE_OPENAI_MS = 1_200L
+        /** Gemini: mute sau TTS/ting (WireOS cắt uplink hẳn lúc phát; Mini AEC yếu). */
+        private const val TING_MIC_MUTE_GEMINI_MS = 900L
+        /**
+         * Preroll 16 kHz s16le ~0.8s (WireOS 1.5s). Gate cần ~300ms tiếng liên tục nên 0.8s đủ
+         * giữ âm đầu; nhỏ hơn → uplink nhẹ, activityEnd tới server sớm hơn.
+         */
+        private const val GEMINI_PREROLL_MAX_BYTES = 16_000 * 2 * 8 / 10
+        /** Player hụt buffer giữa lượt mà turnComplete không tới (WS rớt) → vẫn mở mic. */
+        private const val GEMINI_MIDTURN_STOP_FALLBACK_MS = 6_000L
+        private const val SETUP_TIMEOUT_MS = 8_000L
+        private const val RESPONSE_TIMEOUT_MS = 10_000L
         /** OpenAI commit cần ≥100ms audio; dưới mức này bỏ commit (tránh buffer too small → AI tự nói). */
         private const val OPENAI_MIN_COMMIT_PCM_BYTES = 4_800 // ~150ms @16kHz s16le
         private const val WS_RECONNECT_BASE_MS = 800L
@@ -127,6 +144,14 @@ class DirectAiSessionManager(
     private val geminiServerVad = false
     /** Đã gửi activityStart cho lượt nói hiện tại (Gemini client VAD). */
     @Volatile private var geminiActivityOpen = false
+    /** PCM giữ trước khi gate mở — không gửi lên server (WireOS glUplink.pending). */
+    private val geminiPreroll = ByteArrayOutputStream(GEMINI_PREROLL_MAX_BYTES + 4096)
+    private val geminiPrerollLock = Any()
+    private val geminiSpeechGate = GeminiSpeechGate()
+    /** Handle resume session Gemini (sessionResumptionUpdate). */
+    @Volatile private var geminiResumeHandle = ""
+    /** Server goAway — lượt sau phải resume / dial lại. */
+    @Volatile private var geminiGoingAway = false
     /** Sau wake: gửi detect chào trước, chưa mở mic (giống Xiaozhi). */
     @Volatile private var pendingWakeGreet = false
     @Volatile private var greetFallbackToken = 0
@@ -143,6 +168,18 @@ class DirectAiSessionManager(
     private val geminiTranscriptLock = Any()
     /** true nếu đã nhận outputTranscription → bỏ text trùng từ modelTurn. */
     @Volatile private var geminiTtsFromOutputTx = false
+    /** Gemini đang stream audio lượt này (chưa turnComplete) — player hụt buffer không được mở mic. */
+    @Volatile private var geminiTurnStreaming = false
+    /** STT lượt này chỉ là `<noise>` → bỏ audio trả lời ("không nghe rõ"). */
+    @Volatile private var geminiSuppressTurn = false
+    @Volatile private var geminiEmotionAppliedThisTurn = false
+    private var geminiDrainToken = 0
+    @Volatile private var lastServerMsgMs = 0L
+    /** Đo trễ: activityEnd → tin server đầu tiên / audio đầu tiên. */
+    @Volatile private var geminiEndSentMs = 0L
+    @Volatile private var geminiFirstMsgLogged = true
+    private var geminiGateLogMs = 0L
+    private var responseWatchdogToken = 0
     @Volatile private var wsReconnectAttempts = 0
     @Volatile private var wsReconnectScheduled = false
     private var wsReconnectRunnable: Runnable? = null
@@ -176,17 +213,23 @@ class DirectAiSessionManager(
         player.onStopped = {
             val bytes = ttsPcmBytesThisTurn
             ttsPcmBytesThisTurn = 0
-            responding = false
-            openMicAfterTts("player-stop bytes=$bytes")
-            mainHandler.post {
-                onTtsStoppedRestartMic?.invoke()
-                onFirstGreetingMicReady?.invoke()
+            if (backend == AiBackend.GEMINI && geminiTurnStreaming) {
+                Log.i(TAG, "[Gemini] player hụt buffer giữa lượt (bytes=$bytes) → chờ turnComplete, mic vẫn tắt")
+                val token = ++geminiDrainToken
+                mainHandler.postDelayed({
+                    if (token != geminiDrainToken || disposed) return@postDelayed
+                    if (!geminiTurnStreaming || player.isPlaying() || listening) return@postDelayed
+                    Log.w(TAG, "[Gemini] không có turnComplete ${GEMINI_MIDTURN_STOP_FALLBACK_MS}ms → mic ON")
+                    geminiTurnStreaming = false
+                    finishTtsAndOpenMic("midturn-fallback")
+                }, GEMINI_MIDTURN_STOP_FALLBACK_MS)
+            } else {
+                finishTtsAndOpenMic("player-stop bytes=$bytes")
             }
         }
         mainHandler.post {
-            try {
-                readyCb?.invoke()
-            } catch (_: Exception) {
+            if (!disposed && backend != AiBackend.PIPELINE) {
+                ensureConnected()
             }
         }
     }
@@ -217,8 +260,14 @@ class DirectAiSessionManager(
         }
     }
 
-    override fun forceStopPlaybackForHeyMini() {
+    private fun stopPlayerNow() {
+        geminiTurnStreaming = false
+        geminiDrainToken++
         player.forceStop()
+    }
+
+    override fun forceStopPlaybackForHeyMini() {
+        stopPlayerNow()
         responding = false
     }
 
@@ -226,7 +275,7 @@ class DirectAiSessionManager(
         musicOnly = true
         listening = false
         cancelIdleNudgeWatch("enter music-only")
-        player.forceStop()
+        stopPlayerNow()
         closeWs("music")
     }
 
@@ -250,7 +299,7 @@ class DirectAiSessionManager(
             com.ubtrobot.mini.speech.framework.demo.IdleAmbientSkillScheduler.noteCommunicating()
         } catch (_: Throwable) {
         }
-        player.forceStop()
+        stopPlayerNow()
         responding = false
         listening = false
         ttsPcmBytesThisTurn = 0
@@ -303,10 +352,24 @@ class DirectAiSessionManager(
         mainHandler.postDelayed({
             if (token != greetFallbackToken || disposed || !wantListen) return@postDelayed
             if (player.isPlaying() || listening) return@postDelayed
+            if (backend != AiBackend.PIPELINE && !channelOpen) {
+                // setupComplete sẽ tự chào / mở mic; ting lúc này user nói vào khoảng không.
+                Log.w(TAG, "[$backend] greet fallback: WS chưa sẵn → chờ kết nối, chưa mở mic")
+                return@postDelayed
+            }
             Log.w(TAG, "[$backend] greet fallback ${GREET_MIC_FALLBACK_MS}ms → mic ON")
             openMicAfterTts("greet-fallback")
             onTtsStoppedRestartMic?.invoke()
         }, GREET_MIC_FALLBACK_MS)
+    }
+
+    private fun finishTtsAndOpenMic(reason: String) {
+        responding = false
+        openMicAfterTts(reason)
+        mainHandler.post {
+            onTtsStoppedRestartMic?.invoke()
+            onFirstGreetingMicReady?.invoke()
+        }
     }
 
     private fun openMicAfterTts(reason: String) {
@@ -326,9 +389,11 @@ class DirectAiSessionManager(
         pcmBytesAfterMicOpen = 0
         geminiActivityOpen = false
         // Giống Xiaozhi: ting + mắt cười, rồi mới gửi PCM (mute trong lúc ting).
-        val muteMs =
-            if (backend == AiBackend.OPENAI || backend == AiBackend.GROK) TING_MIC_MUTE_OPENAI_MS
-            else TING_MIC_MUTE_MS
+        val muteMs = when (backend) {
+            AiBackend.OPENAI, AiBackend.GROK -> TING_MIC_MUTE_OPENAI_MS
+            AiBackend.GEMINI -> TING_MIC_MUTE_GEMINI_MS
+            else -> TING_MIC_MUTE_MS
+        }
         ignoreMicUntilMs = now + muteMs
         greetFallbackToken++
         Log.i(TAG, "[$backend] TTS end → mic ON + ting/smile ($reason)")
@@ -510,6 +575,8 @@ class DirectAiSessionManager(
         connecting.set(false)
         responding = false
         geminiActivityOpen = false
+        geminiSpeechGate.reset()
+        clearGeminiPreroll()
         // Giữ geminiSttBuf / pendingRecoverUtterance — cần để recover lượt nói.
         synchronized(geminiTranscriptLock) {
             geminiTtsBuf.setLength(0)
@@ -596,6 +663,8 @@ class DirectAiSessionManager(
         lastLoudMs = 0L
         utterStartMs = System.currentTimeMillis()
         geminiActivityOpen = false
+        geminiSpeechGate.reset()
+        clearGeminiPreroll()
         pcmBytesAfterMicOpen = 0
         synchronized(pipelineLock) { pipelineBuf.clear() }
         listening = true
@@ -618,11 +687,28 @@ class DirectAiSessionManager(
         Log.i(TAG, "[$backend] end utterance: $reason")
         when (backend) {
             AiBackend.GEMINI -> {
+                if (!geminiServerVad && !geminiActivityOpen) {
+                    // WireOS ErrNoSpeech: chưa activityStart → không hỏi model (echo/ting).
+                    Log.i(TAG, "[Gemini] skip turn ($reason): chưa activityStart → nghe tiếp")
+                    geminiSpeechGate.reset()
+                    clearGeminiPreroll()
+                    speechSeen = false
+                    lastLoudMs = 0L
+                    utterStartMs = System.currentTimeMillis()
+                    listening = true
+                    responding = false
+                    armIdleNudgeWatch("gemini skip no-activity")
+                    return
+                }
                 if (!geminiServerVad && geminiActivityOpen) {
                     geminiActivityOpen = false
                     sendJson(JSONObject().put("realtimeInput", JSONObject().put("activityEnd", JSONObject())))
-                    Log.i(TAG, "[Gemini] activityEnd ($reason)")
+                    geminiEndSentMs = System.currentTimeMillis()
+                    geminiFirstMsgLogged = false
+                    Log.i(TAG, "[Gemini] activityEnd ($reason) uplinkQueue=${ws?.queueSize() ?: -1}B")
                 }
+                mainHandler.post { armResponseWatchdog() }
+                clearGeminiPreroll()
                 // Snapshot STT để recover nếu WS đứt trước khi model trả lời.
                 pendingRecoverUtterance =
                     geminiSttBuf.toString().trim().replace(Regex("\\s+"), " ")
@@ -702,18 +788,15 @@ class DirectAiSessionManager(
         val openaiLike = backend == AiBackend.OPENAI || backend == AiBackend.GROK
         val speechThresh = if (openaiLike) SPEECH_RMS * 1.35 else SPEECH_RMS
         if (rms >= speechThresh) {
-            if (!speechSeen && backend == AiBackend.GEMINI && !geminiServerVad && !geminiActivityOpen) {
-                geminiActivityOpen = true
-                sendJson(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())))
-                Log.i(TAG, "[Gemini] activityStart rms=${"%.0f".format(rms)}")
-            }
             speechSeen = true
             lastLoudMs = now
-        } else if (!openaiLike && speechSeen && lastLoudMs > 0 && now - lastLoudMs >= SILENCE_MS) {
+        } else if (!openaiLike && backend != AiBackend.GEMINI &&
+            speechSeen && lastLoudMs > 0 && now - lastLoudMs >= SILENCE_MS
+        ) {
             endLocalUtterance("silence")
             return
         }
-        if (speechSeen && now - utterStartMs >= MAX_UTTER_MS) {
+        if (backend != AiBackend.GEMINI && speechSeen && now - utterStartMs >= MAX_UTTER_MS) {
             endLocalUtterance("max")
         }
     }
@@ -760,6 +843,23 @@ class DirectAiSessionManager(
 
     private fun systemInstructions(): String {
         val base = cfg.instructionsOrDefault()
+        if (backend == AiBackend.GEMINI) {
+            return base +
+                " You are chatting by voice with a person next to an Alpha Mini robot. " +
+                "When the session starts or you hear the user after a wake, greet briefly once " +
+                "(e.g. ask what they need) then listen. " +
+                "Default: talk back briefly in the user's language. " +
+                "Say each reply exactly once: never repeat a sentence you already said in this turn, " +
+                "and do not restate your previous answer after a tool result. " +
+                "If the audio is only noise, silence, breathing or unintelligible, stay silent " +
+                "(produce no speech) instead of saying you could not hear. " +
+                DirectAiEmotion.PROMPT_HINT_GEMINI + " " +
+                "Only call tools when the user clearly asks for a robot action " +
+                "(walk, sit, dance, play music, take photo, show settings/QR, etc.). " +
+                "Never call show_config_page / hide_config_page unless the user explicitly asks to open/close " +
+                "settings, QR, or the config page. Never open QR as a greeting. " +
+                "After a tool runs, confirm in one short new sentence. Use self.conversation.end on goodbye."
+        }
         // OpenAI/Grok Realtime: server TTS đọc text tokens → cấm [emo:] / đọc tên emotion.
         // Gemini/Pipeline: PROMPT_HINT (tag fallback) — client strip trước TTS.
         val emoHint =
@@ -878,19 +978,70 @@ class DirectAiSessionManager(
 
     private fun appendGemini(frame: ByteArray) {
         if (!channelOpen) return
-        // Luôn stream PCM. Client VAD chốt lượt bằng activityStart/End (không gate bỏ frame).
-        val b64 = Base64.encodeToString(frame, Base64.NO_WRAP)
+        if (geminiServerVad) {
+            sendGeminiAudio(frame)
+            return
+        }
+        // WireOS glUplink: không gửi PCM trước activityStart.
+        geminiSpeechGate.feed(frame)
+        if (geminiActivityOpen) {
+            sendGeminiAudio(frame)
+            if (geminiSpeechGate.silenceAfterSpeechMs() >= GEMINI_EOS_MS) {
+                endLocalUtterance("silence")
+            } else if (System.currentTimeMillis() - utterStartMs >= MAX_UTTER_MS) {
+                endLocalUtterance("max")
+            }
+            return
+        }
+        synchronized(geminiPrerollLock) {
+            geminiPreroll.write(frame)
+            val extra = geminiPreroll.size() - GEMINI_PREROLL_MAX_BYTES
+            if (extra > 0) {
+                val all = geminiPreroll.toByteArray()
+                val skip = extra and 1.inv()
+                geminiPreroll.reset()
+                geminiPreroll.write(all, skip, all.size - skip)
+            }
+        }
+        if (!geminiSpeechGate.started) {
+            val now = System.currentTimeMillis()
+            if (now - geminiGateLogMs >= 5_000L) {
+                geminiGateLogMs = now
+                Log.i(TAG, "[Gemini] mic mở, chưa thấy giọng: ${geminiSpeechGate.debugStatsAndResetPeak()}")
+            }
+            return
+        }
+        val preroll = synchronized(geminiPrerollLock) {
+            val b = geminiPreroll.toByteArray()
+            geminiPreroll.reset()
+            b
+        }
+        geminiActivityOpen = true
+        speechSeen = true
+        utterStartMs = System.currentTimeMillis()
+        lastLoudMs = utterStartMs
+        sendJson(JSONObject().put("realtimeInput", JSONObject().put("activityStart", JSONObject())))
+        if (preroll.isNotEmpty()) sendGeminiAudio(preroll)
+        Log.i(TAG, "[Gemini] activityStart preroll=${preroll.size}B")
+    }
+
+    private fun sendGeminiAudio(pcm: ByteArray) {
+        if (pcm.isEmpty()) return
+        val b64 = Base64.encodeToString(pcm, Base64.NO_WRAP)
         val audio = JSONObject()
             .put("data", b64)
             .put("mimeType", "audio/pcm;rate=16000")
         sendJson(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)))
         pcmSentAfterMicOpen++
         if (pcmSentAfterMicOpen == 1) {
-            Log.i(TAG, "[Gemini] mic→server first PCM frame ${frame.size}B")
+            Log.i(TAG, "[Gemini] mic→server first PCM ${pcm.size}B")
         } else if (pcmSentAfterMicOpen % 50 == 0) {
             Log.i(TAG, "[Gemini] mic→server frames=$pcmSentAfterMicOpen")
         }
-        if (!geminiServerVad) noteEnergy(frame)
+    }
+
+    private fun clearGeminiPreroll() {
+        synchronized(geminiPrerollLock) { geminiPreroll.reset() }
     }
 
     private fun sendGeminiText(text: String) {
@@ -915,15 +1066,16 @@ class DirectAiSessionManager(
                     )
                 )
             )
-            // Tắt thinking — tránh log/phát "**Interpreting Ambiguity**" làm nhiễu hội thoại.
-            .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-        // thinkingBudget=0: model không dump thought text.
         var modelId = cfg.geminiLiveModel.removePrefix("models/").trim()
         if (modelId.isEmpty() ||
             modelId.contains("preview-native-audio-dialog") ||
             modelId == "gemini-2.5-flash-preview-native-audio-dialog"
         ) {
             modelId = "gemini-2.5-flash-native-audio-preview-12-2025"
+        }
+        // WireOS glThinkingOff: chỉ 2.5 — Gemini 3 Live từ chối thinkingConfig.
+        if (modelId.contains("2.5")) {
+            gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         }
         val model = "models/$modelId"
         val tools = JSONArray().put(
@@ -944,6 +1096,12 @@ class DirectAiSessionManager(
                 }
             })
             .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+            .put(
+                "sessionResumption",
+                JSONObject().also { sr ->
+                    if (geminiResumeHandle.isNotBlank()) sr.put("handle", geminiResumeHandle)
+                }
+            )
         // Server VAD: kết thúc câu nhanh hơn (tránh chờ 10–30s mới STT).
         if (geminiServerVad) {
             setup.put(
@@ -967,7 +1125,7 @@ class DirectAiSessionManager(
                 )
             )
         }
-        Log.i(TAG, "[Gemini] setup model=$model")
+        Log.i(TAG, "[Gemini] setup model=$model resume=${geminiResumeHandle.isNotBlank()}")
         return JSONObject().put("setup", setup)
     }
 
@@ -1077,29 +1235,59 @@ class DirectAiSessionManager(
         Log.i(TAG, "[$backend] dial $url")
         ws = http.newWebSocket(reqBuilder.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                // Socket cũ (đã closeWs khi đang dial) mở muộn: không được gửi setup lên socket mới.
+                if (ws !== webSocket) {
+                    Log.i(TAG, "[$backend] bỏ socket cũ mở muộn")
+                    try {
+                        webSocket.close(1000, "stale")
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
                 connecting.set(false)
-                when (backend) {
-                    AiBackend.GEMINI -> sendJson(geminiSetup(), bootstrap = true)
-                    AiBackend.OPENAI, AiBackend.GROK -> sendJson(realtimeSessionUpdate(), bootstrap = true)
-                    else -> {}
+                val bootstrap = when (backend) {
+                    AiBackend.GEMINI -> geminiSetup()
+                    AiBackend.OPENAI, AiBackend.GROK -> realtimeSessionUpdate()
+                    else -> null
+                }
+                if (bootstrap != null) {
+                    try {
+                        if (!webSocket.send(bootstrap.toString())) Log.w(TAG, "send bootstrap: WS queue full")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "send bootstrap: ${e.message}")
+                    }
+                    armSetupWatchdog(webSocket)
                 }
             }
 
+            // Exception ném ra từ đây làm OkHttp gọi onFailure và đóng WS.
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleServerText(text)
+                if (ws !== webSocket) return
+                lastServerMsgMs = System.currentTimeMillis()
+                try {
+                    handleServerText(text)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "[$backend] handle msg: ${t.message}", t)
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                handleServerText(bytes.utf8())
+                if (ws !== webSocket) return
+                lastServerMsgMs = System.currentTimeMillis()
+                try {
+                    handleServerText(bytes.utf8())
+                } catch (t: Throwable) {
+                    Log.e(TAG, "[$backend] handle msg: ${t.message}", t)
+                }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                channelOpen = false
+                if (ws === webSocket) channelOpen = false
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                channelOpen = false
                 val wasOurs = ws === webSocket
+                if (wasOurs) channelOpen = false
                 if (wasOurs) ws = null
                 Log.i(TAG, "[$backend] ws closed $code $reason")
                 // closeWs() đã null ws trước close → wasOurs=false → không reconnect khi dispose.
@@ -1107,10 +1295,12 @@ class DirectAiSessionManager(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                connecting.set(false)
-                channelOpen = false
                 val wasOurs = ws === webSocket
-                if (wasOurs) ws = null
+                if (wasOurs) {
+                    connecting.set(false)
+                    channelOpen = false
+                    ws = null
+                }
                 val body = try {
                     response?.body()?.string()?.take(240)
                 } catch (_: Exception) {
@@ -1120,6 +1310,42 @@ class DirectAiSessionManager(
                 if (wasOurs) onWsDropped("fail:${t.message}")
             }
         })
+    }
+
+    /** Gemini/Realtime không trả setupComplete/session.updated → socket treo, mic mở mà không gửi được. */
+    private fun armSetupWatchdog(socket: WebSocket) {
+        mainHandler.postDelayed({
+            if (disposed || ws !== socket || channelOpen) return@postDelayed
+            Log.w(TAG, "[$backend] không có setupComplete sau ${SETUP_TIMEOUT_MS}ms → kết nối lại")
+            ws = null
+            connecting.set(false)
+            try {
+                socket.cancel()
+            } catch (_: Exception) {
+            }
+            onWsDropped("setup-timeout")
+        }, SETUP_TIMEOUT_MS)
+    }
+
+    /** Đã activityEnd mà server im hẳn (WS chết im) → reconnect + recover câu vừa nói. */
+    private fun armResponseWatchdog() {
+        val socket = ws ?: return
+        val sentAt = System.currentTimeMillis()
+        val token = ++responseWatchdogToken
+        mainHandler.postDelayed({
+            if (token != responseWatchdogToken || disposed) return@postDelayed
+            if (ws !== socket || !awaitingModelResponse) return@postDelayed
+            if (lastServerMsgMs >= sentAt) return@postDelayed
+            Log.w(TAG, "[$backend] server im ${RESPONSE_TIMEOUT_MS}ms sau activityEnd → WS chết, kết nối lại")
+            ws = null
+            channelOpen = false
+            connecting.set(false)
+            try {
+                socket.cancel()
+            } catch (_: Exception) {
+            }
+            onWsDropped("no-response")
+        }, RESPONSE_TIMEOUT_MS)
     }
 
     private fun handleServerText(text: String) {
@@ -1250,8 +1476,20 @@ class DirectAiSessionManager(
     }
 
     private fun handleGemini(j: JSONObject) {
+        if (!geminiFirstMsgLogged && geminiEndSentMs > 0L) {
+            geminiFirstMsgLogged = true
+            val kind = j.optJSONObject("serverContent")?.keys()?.asSequence()?.joinToString(",")
+                ?: j.keys().asSequence().joinToString(",")
+            Log.i(TAG, "[Gemini] latency: tin server đầu +${System.currentTimeMillis() - geminiEndSentMs}ms ($kind)")
+        }
+        j.optJSONObject("sessionResumptionUpdate")?.let { u ->
+            if (u.optBoolean("resumable") && u.optString("newHandle").isNotBlank()) {
+                geminiResumeHandle = u.optString("newHandle")
+            }
+        }
         if (j.has("setupComplete")) {
             channelOpen = true
+            geminiGoingAway = false
             wsReconnectAttempts = 0
             cancelWsReconnect()
             Log.i(TAG, "[Gemini] session ready (tools=${DirectAiTools.geminiFunctionDecls().length()})")
@@ -1270,7 +1508,14 @@ class DirectAiSessionManager(
             }
             return
         }
-        if (j.has("goAway") || j.has("error")) {
+        if (j.has("goAway")) {
+            geminiGoingAway = true
+            Log.w(TAG, "[Gemini] goAway ${j.optJSONObject("goAway")}")
+            closeWs("goAway")
+            if (wantListen && !musicOnly && !endAfterTurn) scheduleWsReconnect("goAway")
+            return
+        }
+        if (j.has("error")) {
             Log.e(TAG, "[Gemini] server: ${j.toString().take(300)}")
             return
         }
@@ -1311,21 +1556,20 @@ class DirectAiSessionManager(
             if (!isGeminiThoughtText(it)) {
                 geminiTtsFromOutputTx = true
                 appendGeminiTranscript(stt = false, chunk = it)
-                // Tag [emo:…] nếu model ghi kèm text — map sớm (tool vẫn là chính).
-                val snap = synchronized(geminiTranscriptLock) { geminiTtsBuf.toString() }
-                val emo = DirectAiEmotion.parseAndStrip(snap).emotion
-                if (!emo.isNullOrBlank()) DirectAiEmotion.apply(emo, forceFromTool = true)
+                maybeApplyGeminiEmotion()
             }
         }
         if (sc.optBoolean("interrupted")) {
+            geminiSuppressTurn = false
+            geminiEmotionAppliedThisTurn = false
             flushGeminiTranscripts("interrupted")
             // Echo mic hay kích interrupt — chỉ dừng TTS, mở mic sau mute ngắn (không restart HAL).
-            player.forceStop()
+            stopPlayerNow()
             responding = false
             geminiActivityOpen = false
             if (wantListen) {
                 startListenTurn()
-                ignoreMicUntilMs = System.currentTimeMillis() + TING_MIC_MUTE_MS
+                ignoreMicUntilMs = System.currentTimeMillis() + TING_MIC_MUTE_GEMINI_MS
             }
             return
         }
@@ -1360,34 +1604,87 @@ class DirectAiSessionManager(
                     listening = false
                     awaitingModelResponse = false
                     pendingRecoverUtterance = ""
+                    if (!geminiTurnStreaming) {
+                        geminiTurnStreaming = true
+                        geminiSuppressTurn = isGeminiNoiseOnlyStt()
+                        if (geminiSuppressTurn) {
+                            Log.i(TAG, "[Gemini] STT chỉ là noise → bỏ audio trả lời lượt này")
+                        }
+                    }
+                    geminiDrainToken++
+                    if (geminiSuppressTurn) continue
                     ttsPcmBytesThisTurn += pcm.size
                     if (ttsPcmBytesThisTurn == pcm.size) {
-                        Log.i(TAG, "[Gemini] TTS pcm first chunk ${pcm.size}B mime=$mime rate=$hz")
+                        val since = if (geminiEndSentMs > 0L) {
+                            " latency=+${System.currentTimeMillis() - geminiEndSentMs}ms sau activityEnd"
+                        } else {
+                            ""
+                        }
+                        geminiEndSentMs = 0L
+                        Log.i(TAG, "[Gemini] TTS pcm first chunk ${pcm.size}B rate=$hz$since")
                     }
                     player.write(pcm, hz)
                 }
             }
         }
-        if (sc.optBoolean("generationComplete") || sc.optBoolean("turnComplete")) {
-            val gen = sc.optBoolean("generationComplete")
-            val turn = sc.optBoolean("turnComplete")
-            flushGeminiTranscripts(if (turn) "turnComplete" else "genComplete")
+        if (sc.optBoolean("generationComplete")) {
+            Log.d(TAG, "[Gemini] generationComplete (chờ turnComplete — WireOS)")
+        }
+        if (sc.optBoolean("turnComplete")) {
+            // WireOS: IN_PROGRESS = tool/reply vẫn chạy — đừng mở mic.
+            if (sc.optString("interactionStatus") == "IN_PROGRESS") {
+                Log.i(TAG, "[Gemini] turnComplete IN_PROGRESS — giữ TTS")
+                return
+            }
+            val suppressed = geminiSuppressTurn
+            geminiTurnStreaming = false
+            geminiSuppressTurn = false
+            geminiEmotionAppliedThisTurn = false
+            geminiDrainToken++
+            flushGeminiTranscripts("turnComplete")
             Log.i(
                 TAG,
-                "[Gemini] turnComplete=$turn genComplete=$gen ttsBytes=$ttsPcmBytesThisTurn playing=${player.isPlaying()}"
+                "[Gemini] turnComplete ttsBytes=$ttsPcmBytesThisTurn playing=${player.isPlaying()}" +
+                    if (suppressed) " (noise turn bỏ)" else ""
             )
-            // Báo player: hết stream → drain rồi onStopped → mở mic
-            if (gen || turn) {
-                player.markStreamEnded()
-            }
+            player.markStreamEnded()
             if (endAfterTurn) {
                 markConversationEnded("gemini-turn")
-            } else if (!player.isPlaying() && ttsPcmBytesThisTurn == 0 && !listening) {
-                // Không có audio (chỉ text) — mở mic; bỏ qua nếu player-stop đã mở
+            } else if (suppressed && !player.isPlaying()) {
+                // Không ting lại: user chưa nói gì thật, chỉ nghe tiếp.
                 responding = false
-                openMicAfterTts("no-audio-turn")
+                if (wantListen && !musicOnly && !disposed) {
+                    startListenTurn()
+                    ignoreMicUntilMs = System.currentTimeMillis() + 300L
+                    armIdleNudgeWatch("gemini noise turn")
+                }
+            } else if (!player.isPlaying() && ttsPcmBytesThisTurn == 0 && !listening) {
+                finishTtsAndOpenMic("turnComplete")
             }
         }
+    }
+
+    private fun isGeminiNoiseOnlyStt(): Boolean {
+        val stt = synchronized(geminiTranscriptLock) { geminiSttBuf.toString() }
+        if (stt.isBlank()) return false
+        val rest = stt.replace("<noise>", "", ignoreCase = true)
+            .filter { it.isLetterOrDigit() }
+        return rest.isEmpty()
+    }
+
+    /** Thay tool self.emotion.show: tag nếu có, không thì suy từ câu thoại — 1 lần/lượt. */
+    private fun maybeApplyGeminiEmotion() {
+        if (geminiEmotionAppliedThisTurn || geminiSuppressTurn) return
+        val snap = synchronized(geminiTranscriptLock) { geminiTtsBuf.toString() }
+        val p = DirectAiEmotion.parseAndStrip(snap)
+        val emo = p.emotion ?: if (p.cleanText.trim().length >= 8) {
+            DirectAiEmotion.inferFromSpeech(p.cleanText)
+        } else {
+            null
+        }
+        if (emo.isNullOrBlank()) return
+        geminiEmotionAppliedThisTurn = true
+        DirectAiEmotion.apply(emo, forceFromTool = true)
     }
 
     /** Gemini đẩy transcription từng token — gom buffer, log 1 dòng khi hết lượt. */
@@ -1395,10 +1692,7 @@ class DirectAiSessionManager(
         if (chunk.isEmpty()) return
         synchronized(geminiTranscriptLock) {
             val buf = if (stt) geminiSttBuf else geminiTtsBuf
-            // Token có thể đã có khoảng trắng đầu; nếu không và buffer chưa trống thì chèn space.
-            if (buf.isNotEmpty() && !chunk.first().isWhitespace() && !buf.last().isWhitespace()) {
-                buf.append(' ')
-            }
+            // Chunk đã mang sẵn khoảng trắng; tự chèn space sẽ tách giữa âm tiết ("Bạ n", "tụ i").
             buf.append(chunk)
         }
     }

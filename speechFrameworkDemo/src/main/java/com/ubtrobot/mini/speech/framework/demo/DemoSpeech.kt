@@ -1,6 +1,9 @@
 package com.ubtrobot.mini.speech.framework.demo
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -101,7 +104,9 @@ object DemoSpeech : SpeechModuleFactory() {
     @Volatile
     private var lastWakeAtMs: Long = 0L
     private val identityApplyGen = AtomicInteger(0)
+    private val backendApplyGen = AtomicInteger(0)
     @Volatile private var lastAppliedDeviceId: String? = null
+    @Volatile private var aiBackendReceiver: BroadcastReceiver? = null
 
     private var mRecognizerListener: RecognizerListener? = null
     private var mSynthesizerListener: SynthesizerListener? = null
@@ -153,8 +158,11 @@ object DemoSpeech : SpeechModuleFactory() {
         AiBackendSettings.init(appContext)
         com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.init(appContext)
         com.ubtrobot.mini.speech.framework.demo.selfcontrol.IdleNudgeSettings.init(appContext)
+        com.ubtrobot.mini.speech.framework.demo.selfcontrol.FaceGreetSettings.init(appContext)
         SelfControlHttpServer.setOnIdentityChanged { applyDeviceIdentityFromSelfControl() }
         SelfControlHttpServer.setOnAiBackendChanged { applyAiBackendFromSelfControl() }
+        registerAiBackendBroadcast()
+        MiniRobotActionInvoker.recoverStaleTryoutSfxMute(appContext)
         SelfControlHttpServer.start(appContext)
         //Load the wake-up sound effect in advance
         WakeupAudioPlayer.get(appContext)
@@ -365,6 +373,19 @@ object DemoSpeech : SpeechModuleFactory() {
                         } catch (e: Exception) {
                             LogUtils.w(TAG, "IdleAmbientSkillScheduler: ${e.message}")
                         }
+                        try {
+                            FaceGreetController.start { xiaozhiSessionRef }
+                        } catch (e: Exception) {
+                            LogUtils.w(TAG, "FaceGreetController: ${e.message}")
+                        }
+                        // Xiaozhi tự gửi "xin chào" lúc boot trong session; Direct AI thì làm ở đây.
+                        val bootBackend = AiBackendSettings.backend()
+                        if (AiBackend.isDirect(bootBackend) && AiBackendSettings.hasRequiredKey(bootBackend)) {
+                            Handler(Looper.getMainLooper()).post {
+                                LogUtils.i(TAG, "[Boot] ${bootBackend.label} → tự chào như Xiaozhi")
+                                greetAfterBackendApply()
+                            }
+                        }
                     } else {
                         LogUtils.e(TAG, "[WakeWord] ${wakeUpDetector.activeEngineId} not ready – mic NOT started (check sherpa-kws ONNX bundle / Porcupine key)")
                     }
@@ -529,6 +550,14 @@ object DemoSpeech : SpeechModuleFactory() {
      */
     @JvmStatic
     fun applyDeviceIdentityFromSelfControl() {
+        AiBackendSettings.init(appContext)
+        if (AiBackendSettings.backend() != AiBackend.XIAOZHI) {
+            LogUtils.i(
+                TAG,
+                "ApplyDeviceIdentity skip — backend=${AiBackendSettings.backend().id} (không đè Gemini/Direct AI)",
+            )
+            return
+        }
         val gen = identityApplyGen.incrementAndGet()
         ThreadPool.runOnNonUIThread {
             try {
@@ -727,6 +756,43 @@ object DemoSpeech : SpeechModuleFactory() {
         if (t.isEmpty()) return
         LogUtils.i(TAG, "requestSyntheticDetect \"$t\"")
         xiaozhiSessionRef?.sendSyntheticWakeDetect(t)
+    }
+
+    /**
+     * Face greet (WireOS): đánh thức AI như hey mini — detect "xin chào", TTS chào, rồi mở mic.
+     * @return false nếu chưa có session
+     */
+    @JvmStatic
+    fun triggerFaceGreetWake(): Boolean {
+        val session = xiaozhiSessionRef
+        if (session == null) {
+            LogUtils.w(TAG, "[FaceGreet] no session — skip")
+            return false
+        }
+        lastWakeAtMs = System.currentTimeMillis()
+        try {
+            IdleAmbientSkillScheduler.noteCommunicating()
+        } catch (_: Exception) {
+        }
+        try {
+            FaceGreetController.noteConversation()
+        } catch (_: Exception) {
+        }
+        LogUtils.i(TAG, "[FaceGreet] wake → onWakeOrResumeListening (detect xin chào)")
+        try {
+            WakeupAudioPlayer.get(appContext).play()
+            ActivationEyeDisplay.showWakeupSmileEyes()
+        } catch (e: Exception) {
+            LogUtils.w(TAG, "[FaceGreet] ting/smile: ${e.message}")
+        }
+        wakeUpDetectorRef?.suppressWakeFor(14_000L)
+        try {
+            (recognizer as? DemoRecognizer)?.forceStopForHeyMini()
+        } catch (_: Exception) {
+        }
+        (recognizer as? DemoRecognizer)?.startRecognitionAfterWakeup(false)
+            ?: session.onWakeOrResumeListening(false)
+        return true
     }
 
     /** MCP set_course / voice đổi khóa. */
@@ -929,18 +995,83 @@ object DemoSpeech : SpeechModuleFactory() {
         return newLabel
     }
 
-    /** Đổi AI giao tiếp từ web :8080 — dispose session cũ, tạo session mới. */
+    /** Nhãn session đang chạy (web :8080 đối chiếu với prefs). */
+    @JvmStatic
+    fun liveVoiceSessionLabel(): String = try {
+        xiaozhiSessionRef?.getTransportLabel().orEmpty()
+    } catch (_: Exception) {
+        ""
+    }
+
+    /**
+     * Prefs Gemini/Direct nhưng session vẫn Xiaozhi (OTA/identity đè) → swap trước khi chạm đầu.
+     */
+    private fun healVoiceSessionIfBackendMismatch() {
+        AiBackendSettings.init(appContext)
+        val want = AiBackendSettings.backend()
+        val live = liveVoiceSessionLabel()
+        if (liveMatchesBackend(want, live)) return
+        if (want == AiBackend.XIAOZHI && live.isBlank()) return
+        LogUtils.w(TAG, "heal session: prefs=${want.id} live=\"$live\" → applyAiBackend")
+        applyAiBackendFromSelfControl()
+    }
+
+    private fun liveMatchesBackend(backend: AiBackend, live: String): Boolean {
+        if (live.isBlank()) return false
+        return when (backend) {
+            AiBackend.GEMINI -> live.contains("Gemini", ignoreCase = true)
+            AiBackend.OPENAI -> live.contains("OpenAI", ignoreCase = true)
+            AiBackend.GROK -> live.contains("Grok", ignoreCase = true)
+            AiBackend.PIPELINE -> live.contains("Tự chọn", ignoreCase = true)
+            AiBackend.XIAOZHI ->
+                live.contains("WebSocket", ignoreCase = true) ||
+                    live.contains("MQTT", ignoreCase = true) ||
+                    live.contains("Xiaozhi", ignoreCase = true)
+            else -> false
+        }
+    }
+
+    private fun registerAiBackendBroadcast() {
+        if (aiBackendReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        AiBackendSettings.reloadFromDisk(appContext)
+                        applyAiBackendFromSelfControl()
+                    } catch (e: Exception) {
+                        LogUtils.w(TAG, "AI_BACKEND broadcast: ${e.message}")
+                    }
+                }
+            }
+        }
+        aiBackendReceiver = r
+        val filter = IntentFilter(AiBackendSettings.ACTION_CHANGED)
+        try {
+            @Suppress("DEPRECATION")
+            appContext.registerReceiver(r, filter)
+            LogUtils.i(TAG, "listen ${AiBackendSettings.ACTION_CHANGED}")
+        } catch (e: Exception) {
+            LogUtils.w(TAG, "register AI_BACKEND: ${e.message}")
+        }
+    }
+
+    /** Đổi AI giao tiếp từ web :8080 — gỡ session cũ rồi tạo mới; dispose WS cũ ở nền. */
     @JvmStatic
     fun applyAiBackendFromSelfControl(): String {
         AiBackendSettings.init(appContext)
-        val backend = AiBackendSettings.backend()
-        val oldLabel = try {
-            xiaozhiSessionRef?.getTransportLabel()
-        } catch (_: Exception) {
-            null
+        if (recognizer == null) {
+            LogUtils.w(TAG, "applyAiBackend skip — process này chưa có recognizer")
+            return AiBackendSettings.backend().label
         }
+        val gen = backendApplyGen.incrementAndGet()
+        val backend = AiBackendSettings.backend()
+        val oldLabel = liveVoiceSessionLabel()
         LogUtils.i(TAG, "applyAiBackend start prefs=${backend.id} oldSession=$oldLabel")
-        // Đổi sang Direct AI: tắt QR cấu hình nếu đang chớp trên mắt.
+        if (liveMatchesBackend(backend, oldLabel) && xiaozhiSessionRef != null) {
+            LogUtils.i(TAG, "applyAiBackend keep $oldLabel")
+            return oldLabel
+        }
         if (backend != AiBackend.XIAOZHI) {
             try {
                 if (ActivationEyeDisplay.isQrShowing()) {
@@ -956,13 +1087,29 @@ object DemoSpeech : SpeechModuleFactory() {
             old?.forceStopPlaybackForHeyMini()
         } catch (_: Exception) {
         }
-        try {
-            old?.dispose()
-        } catch (e: Exception) {
-            LogUtils.w(TAG, "applyAiBackend dispose: ${e.message}")
+        xiaozhiSessionRef = null
+        (recognizer as? DemoRecognizer)?.updateXiaozhiSession(null)
+        Thread({
+            try {
+                old?.dispose()
+            } catch (e: Exception) {
+                LogUtils.w(TAG, "applyAiBackend dispose bg: ${e.message}")
+            }
+        }, "ai-dispose").start()
+        if (gen != backendApplyGen.get()) {
+            LogUtils.i(TAG, "applyAiBackend gen=$gen superseded before create")
+            return backend.label
         }
         onlineReadySignaled = false
         val session = createVoiceSession(xiaozhiAudioSessionId)
+        if (gen != backendApplyGen.get()) {
+            try {
+                session?.dispose()
+            } catch (_: Exception) {
+            }
+            LogUtils.i(TAG, "applyAiBackend gen=$gen superseded after create")
+            return backend.label
+        }
         xiaozhiSessionRef = session
         (recognizer as? DemoRecognizer)?.updateXiaozhiSession(session)
         session?.setOnWebSocketSessionReady {
@@ -971,9 +1118,41 @@ object DemoSpeech : SpeechModuleFactory() {
             LogUtils.i(TAG, "[Ready] AI backend ready: ${session.getTransportLabel()}")
         }
         val label = session?.getTransportLabel() ?: backend.label
-        LogUtils.i(TAG, "applyAiBackend → $label (id=${backend.id}) hasKey=${AiBackendSettings.hasRequiredKey(backend)}")
-        retryWakeAfterTransportSwapIfNeeded()
+        val hasKey = AiBackendSettings.hasRequiredKey(backend)
+        LogUtils.i(TAG, "applyAiBackend → $label (id=${backend.id}) hasKey=$hasKey")
+        if (hasKey) greetAfterBackendApply()
         return label
+    }
+
+    /** Áp dụng AI xong: gửi “xin chào” như hey mini — không cần đánh thức lại. */
+    private fun greetAfterBackendApply() {
+        lastWakeAtMs = System.currentTimeMillis()
+        try {
+            IdleAmbientSkillScheduler.noteCommunicating()
+        } catch (_: Exception) {
+        }
+        val session = xiaozhiSessionRef
+        if (session == null) {
+            LogUtils.w(TAG, "applyAiBackend: no session — không gửi xin chào")
+            return
+        }
+        LogUtils.i(TAG, "applyAiBackend: wake + detect xin chào trên ${session.getTransportLabel()}")
+        try {
+            WakeupAudioPlayer.get(appContext).play()
+            ActivationEyeDisplay.showWakeupSmileEyes()
+        } catch (e: Exception) {
+            LogUtils.w(TAG, "applyAiBackend ting: ${e.message}")
+        }
+        val go = Runnable {
+            try {
+                (recognizer as? DemoRecognizer)?.startRecognitionAfterWakeup(false)
+                    ?: session.onWakeOrResumeListening(false)
+            } catch (e: Exception) {
+                LogUtils.w(TAG, "applyAiBackend greet: ${e.message}")
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) go.run()
+        else Handler(Looper.getMainLooper()).post(go)
     }
 
     /** Sau OTA đổi WS→MQTT: wake trước đó bị dispose/cancel — mở lại kênh. */
@@ -992,6 +1171,11 @@ object DemoSpeech : SpeechModuleFactory() {
 
     private fun runXiaozhiOtaAndShowActivation() {
         try {
+            AiBackendSettings.init(appContext)
+            if (AiBackendSettings.backend() != AiBackend.XIAOZHI) {
+                LogUtils.i(TAG, "OTA Xiaozhi skip — backend=${AiBackendSettings.backend().id}")
+                return
+            }
             XiaozhiActivationStore.init(appContext)
             val (deviceId, clientId) = obtainXiaozhiIds()
             val otaUrl = "https://api.tenclass.net/xiaozhi/ota/"
@@ -1178,6 +1362,7 @@ object DemoSpeech : SpeechModuleFactory() {
         } catch (_: Exception) {
         }
         LogUtils.i(TAG, "[WakeWord] handleWakeup – detected \"$kw\", force dừng phát + publish + start recognition")
+        healVoiceSessionIfBackendMismatch()
         if (xiaozhiSessionRef != null) {
             // Chạm đầu / hey mini: ting + mắt cười.
             try {

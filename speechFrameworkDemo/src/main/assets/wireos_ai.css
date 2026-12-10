@@ -57,13 +57,15 @@
   outline: none;
   box-shadow: 0 0 0 1px #67e8f9;
 }
-#bot-ai .mode-card.selected {
+#bot-ai .mode-card.selected,
+#bot-ai .mode-card.is-applied {
   border: 2px solid #22d3ee;
   background: rgba(34, 211, 238, 0.08);
   box-shadow: 0 0 12px rgba(34, 211, 238, 0.25);
 }
-#bot-ai .mode-card.is-applied:not(.selected) {
-  border-color: rgba(34, 211, 238, 0.35);
+#bot-ai .mode-card.is-preview {
+  border: 2px dashed #67e8f9;
+  background: #252525;
 }
 
 #bot-ai .mode-card-top {

@@ -1178,6 +1178,12 @@ public final class MiniRobotActionInvoker {
                     sTryoutSavedMusic = am.getStreamVolume(AudioManager.STREAM_MUSIC);
                     sTryoutSavedSystem = am.getStreamVolume(AudioManager.STREAM_SYSTEM);
                     sTryoutSavedNotif = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+                    // App chết giữa lúc mute (force-stop/cài lại/crash) → lần mở sau khôi phục từ đây.
+                    tryoutMutePrefs(ctx).edit()
+                            .putInt("music", sTryoutSavedMusic)
+                            .putInt("system", sTryoutSavedSystem)
+                            .putInt("notif", sTryoutSavedNotif)
+                            .commit();
                 }
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
                 am.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0);
@@ -1187,12 +1193,8 @@ public final class MiniRobotActionInvoker {
                 final int restoreNotif = Math.max(0, sTryoutSavedNotif);
                 sTryoutRestoreMute = () -> {
                     synchronized (TRYOUT_MUTE_LOCK) {
-                        try {
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.max(0, restoreMusic), 0);
-                            am.setStreamVolume(AudioManager.STREAM_SYSTEM, restoreSystem, 0);
-                            am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, restoreNotif, 0);
-                        } catch (Throwable ignored) {
-                        }
+                        restoreTryoutVolumes(am, restoreMusic, restoreSystem, restoreNotif);
+                        tryoutMutePrefs(ctx).edit().clear().commit();
                         sTryoutSavedMusic = -1;
                         sTryoutSavedSystem = -1;
                         sTryoutSavedNotif = -1;
@@ -1206,6 +1208,51 @@ public final class MiniRobotActionInvoker {
             }
         } catch (Throwable t) {
             Log.w(TAG, "beginTryoutSfxMute: " + t.getMessage());
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static android.content.SharedPreferences tryoutMutePrefs(Context ctx) {
+        return ctx.getApplicationContext()
+                .getSharedPreferences("tryout_sfx_mute", Context.MODE_MULTI_PROCESS);
+    }
+
+    /** Stream đã khác 0 = user bấm nút âm lượng lúc mute → giữ mức user chọn. */
+    private static void restoreTryoutVolumes(AudioManager am, int music, int system, int notif) {
+        restoreOneStream(am, AudioManager.STREAM_MUSIC, music);
+        restoreOneStream(am, AudioManager.STREAM_SYSTEM, system);
+        restoreOneStream(am, AudioManager.STREAM_NOTIFICATION, notif);
+    }
+
+    private static void restoreOneStream(AudioManager am, int stream, int saved) {
+        if (saved < 0) return;
+        try {
+            if (am.getStreamVolume(stream) != 0) return;
+            am.setStreamVolume(stream, saved, 0);
+            if (saved > 0) am.setStreamMute(stream, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Gọi lúc app khởi động: lần trước chết giữa tryout mute → trả lại volume cũ. */
+    public static void recoverStaleTryoutSfxMute(Context ctx) {
+        if (ctx == null) return;
+        try {
+            android.content.SharedPreferences p = tryoutMutePrefs(ctx);
+            if (!p.contains("music")) return;
+            synchronized (TRYOUT_MUTE_LOCK) {
+                if (sTryoutRestoreMute != null) return;
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return;
+                int music = p.getInt("music", -1);
+                int system = p.getInt("system", -1);
+                int notif = p.getInt("notif", -1);
+                restoreTryoutVolumes(am, music, system, notif);
+                p.edit().clear().commit();
+                Log.w(TAG, "Khôi phục volume bị kẹt từ lần mute trước: music=" + music);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "recoverStaleTryoutSfxMute: " + t.getMessage());
         }
     }
 
@@ -2130,6 +2177,15 @@ public final class MiniRobotActionInvoker {
             Log.i(TAG, "SkillApi-only startSkill(\"" + n + "\") OK");
         }
         return ok;
+    }
+
+    /** Dừng skill idle ambient (FART/DOZE…) khi giao tiếp bắt đầu giữa chừng. */
+    public static void stopIdleAmbientSkill(String name) {
+        boolean ok = name != null && trySkillApiStopByIntentName(name.trim());
+        if (!ok) {
+            ok = trySkillApiStopViaReflectionNoArg();
+        }
+        Log.i(TAG, "stop idle ambient skill \"" + name + "\" ok=" + ok);
     }
 
     /** Self-Control :8080 — dừng skill di chuyển / action đang chạy. */

@@ -106,7 +106,10 @@ object DirectAiTools {
         return out
     }
 
-    /** Gemini Live functionDeclarations (giữ tên MCP có dấu chấm). */
+    /**
+     * Gemini Live functionDeclarations (giữ tên MCP có dấu chấm).
+     * Bỏ self.emotion.show: native-audio sau toolResponse hay đọc lại nguyên câu vừa nói.
+     */
     fun geminiFunctionDecls(): JSONArray {
         val out = JSONArray()
         val tools = XiaozhiMcpResponder.listTools()
@@ -114,6 +117,7 @@ object DirectAiTools {
             val t = tools.optJSONObject(i) ?: continue
             val name = t.optString("name")
             if (name.isBlank()) continue
+            if (name.equals("self.emotion.show", ignoreCase = true)) continue
             val schema = t.optJSONObject("inputSchema")
             val props = schema?.optJSONObject("properties")
             val d = JSONObject()

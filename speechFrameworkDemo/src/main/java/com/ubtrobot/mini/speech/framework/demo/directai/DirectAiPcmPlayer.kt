@@ -24,7 +24,8 @@ class DirectAiPcmPlayer(
         private const val IDLE_STOP_AFTER_EOS_MS = 550L
     }
 
-    private val queue = LinkedBlockingQueue<ByteArray>(256)
+    /** Không giới hạn: Gemini đẩy audio nhanh hơn thời gian thực — bỏ chunk = nói vấp/mất chữ. */
+    private val queue = LinkedBlockingQueue<ByteArray>()
     private val running = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     private val endOfStream = AtomicBoolean(false)
@@ -44,10 +45,7 @@ class DirectAiPcmPlayer(
         if (pcm.isEmpty() || disposed.get()) return
         endOfStream.set(false)
         ensureWorker()
-        if (!queue.offer(pcm.copyOf())) {
-            queue.poll()
-            queue.offer(pcm.copyOf())
-        }
+        queue.offer(pcm.copyOf())
     }
 
     fun write(pcm: ByteArray, sourceHz: Int) {

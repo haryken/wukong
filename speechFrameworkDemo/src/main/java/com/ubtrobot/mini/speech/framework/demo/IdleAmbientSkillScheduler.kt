@@ -23,7 +23,9 @@ object IdleAmbientSkillScheduler {
     private const val POWER_SAVING_AFTER_IDLE_MS = 270_000L
     private const val POWER_SAVING_COOLDOWN_MS = 600_000L
     /** Sau khi hết chat — chờ thêm rồi mới ambient. */
-    private const val IDLE_GRACE_AFTER_CHAT_MS = 60_000L
+    private const val IDLE_GRACE_AFTER_CHAT_MS = 120_000L
+    /** Skill FART/DOZE/BURP/SNEEZE chạy tối đa cỡ này — giao tiếp trong khoảng đó thì dừng skill. */
+    private const val AMBIENT_SKILL_MAX_MS = 20_000L
     private const val SIT_HOLD_MS = 9_000L
 
     private const val VI_SIT = "Mình ngồi nghỉ một chút nhé."
@@ -47,6 +49,8 @@ object IdleAmbientSkillScheduler {
     @Volatile private var lastPowerSavingAtMs = 0L
     @Volatile private var lastCommunicatingAtMs = 0L
     @Volatile private var restInProgress = false
+    @Volatile private var ambientSkillName: String? = null
+    @Volatile private var ambientSkillStartMs = 0L
 
     fun start(sessionProvider: () -> XiaozhiSessionApi?) {
         this.sessionProvider = sessionProvider
@@ -73,8 +77,27 @@ object IdleAmbientSkillScheduler {
 
     @JvmStatic
     fun noteCommunicating() {
-        lastCommunicatingAtMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        lastCommunicatingAtMs = now
         idleSinceMs = 0L
+        val running = ambientSkillName
+        if (running != null) {
+            ambientSkillName = null
+            if (now - ambientSkillStartMs < AMBIENT_SKILL_MAX_MS) {
+                Log.i(TAG, "đang giao tiếp → dừng idle ambient $running")
+                exec.execute {
+                    try {
+                        MiniRobotActionInvoker.stopIdleAmbientSkill(running)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "stop $running: ${t.message}")
+                    }
+                }
+            }
+        }
+        try {
+            FaceGreetController.noteConversation()
+        } catch (_: Throwable) {
+        }
     }
 
     private fun scheduleNext(delayMs: Long) {
@@ -167,10 +190,14 @@ object IdleAmbientSkillScheduler {
     private fun tryPlayCandidates(names: Array<String>, tag: String): Boolean {
         if (!isIdleStandby()) return false
         for (name in names) {
+            // Wake/TTS có thể vừa tới giữa các lần thử.
+            if (!isIdleStandby()) return false
             try {
                 MiniRobotActionInvoker.suppressLlmEmotionForRobotAction(20_000L)
                 val ok = MiniRobotActionInvoker.tryStartSkillApiOnly(name)
                 if (ok) {
+                    ambientSkillName = name
+                    ambientSkillStartMs = System.currentTimeMillis()
                     Log.i(TAG, "idle ambient [$tag] → $name (không giao tiếp)")
                     return true
                 }

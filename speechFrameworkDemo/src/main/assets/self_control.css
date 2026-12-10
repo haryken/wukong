@@ -1019,3 +1019,12 @@ hr, .smallhr {
 
 code { background: #111; padding: 1px 6px; border-radius: 4px; color: #a5f3fc; }
 .no-units { color: #888; font-style: italic; padding: 10px 0; }
+
+.logs-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 8px; }
+.logs-toolbar input[type="search"] { flex:1; min-width:160px; }
+.logs-box {
+  margin:0; padding:12px; max-height:62vh; overflow:auto;
+  background:#0b0b0b; border:1px solid var(--border); border-radius:10px;
+  color:#d6f6ff; font-family:ui-monospace,Consolas,monospace; font-size:12px; line-height:1.45;
+  white-space:pre-wrap; word-break:break-word;
+}

@@ -1,8 +1,11 @@
 package com.ubtrobot.mini.speech.framework.demo.selfcontrol
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.ubtrobot.mini.speech.framework.demo.AppApkUpdater
+import com.ubtrobot.mini.speech.framework.demo.DemoSpeech
 import com.ubtrobot.mini.speech.framework.demo.WakeEngineSettings
 import com.ubtrobot.mini.speech.framework.demo.XiaozhiDns
 import com.ubtrobot.mini.speech.framework.demo.directai.AiBackendSettings
@@ -57,6 +60,19 @@ object SelfControlHttpServer {
                 Log.e(TAG, "onAiBackendChanged: ${e.message}", e)
             }
         }
+    }
+
+    /** Prefs đã ghi — đánh thức process speech (HTTP có thể đang ở process UI). */
+    private fun wakeSpeechBackendApply() {
+        AiBackendSettings.notifySpeechProcess(appContext)
+        val run = Runnable {
+            try {
+                DemoSpeech.applyAiBackendFromSelfControl()
+            } catch (e: Exception) {
+                Log.e(TAG, "wakeSpeechBackendApply: ${e.message}", e)
+            }
+        }
+        Handler(Looper.getMainLooper()).post(run)
     }
 
     /** Defer ApplyDeviceIdentity so HTTP can finish first; coalesce rapid POSTs. */
@@ -127,6 +143,10 @@ object SelfControlHttpServer {
         SelfControlGameSpeak.init(context)
         try {
             SystemSoundSettings.init(context)
+        } catch (_: Exception) {
+        }
+        try {
+            RobotLogBuffer.start()
         } catch (_: Exception) {
         }
         if (SelfControlStore.getTunnelRelayUrl().isNotEmpty()) {
@@ -409,12 +429,21 @@ object SelfControlHttpServer {
                         JSONObject().put("success", false).put("error", e.message ?: "lỗi")
                     }
                     if (resp.optBoolean("success", true) && !resp.has("error")) {
-                        scheduleAiBackendChanged()
                         resp.put("applied", true)
-                        val hint = resp.optString("hint", "")
-                        if (hint.isBlank()) {
-                            resp.put("hint", "Đã đổi AI — đánh thức (Hey Mini) để dùng ngay.")
+                        if (!resp.has("session")) {
+                            resp.put("session", resp.optString("label"))
                         }
+                        if (resp.optBoolean("has_key", true)) {
+                            resp.put("hint", "Đã gửi “xin chào” — chờ robot chào rồi nói.")
+                        }
+                        writeResponse(
+                            sock.getOutputStream(),
+                            200,
+                            "application/json; charset=utf-8",
+                            resp.toString()
+                        )
+                        wakeSpeechBackendApply()
+                        return
                     }
                     writeResponse(
                         sock.getOutputStream(),
@@ -490,6 +519,41 @@ object SelfControlHttpServer {
                 method == "POST" && path == "/api/idle_nudge" -> {
                     val resp = try {
                         IdleNudgeSettings.applyPostJson(JSONObject(body.ifBlank { "{}" }))
+                    } catch (e: Exception) {
+                        JSONObject().put("success", false).put("error", e.message ?: "lỗi")
+                    }
+                    writeResponse(
+                        sock.getOutputStream(),
+                        if (resp.optBoolean("success")) 200 else 400,
+                        "application/json; charset=utf-8",
+                        resp.toString()
+                    )
+                }
+                method == "GET" && path == "/api/logs" -> {
+                    val after = queryParam(query, "after")?.toLongOrNull() ?: 0L
+                    val n = queryParam(query, "n")?.toIntOrNull() ?: 250
+                    val q = queryParam(query, "q") ?: ""
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        RobotLogBuffer.snapshotJson(after, n, q).toString()
+                    )
+                }
+                method == "POST" && path == "/api/logs/clear" -> {
+                    RobotLogBuffer.clear()
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        """{"success":true}"""
+                    )
+                }
+                method == "GET" && path == "/api/face_greet" -> {
+                    writeResponse(
+                        sock.getOutputStream(), 200, "application/json; charset=utf-8",
+                        FaceGreetSettings.statusJson().toString()
+                    )
+                }
+                method == "POST" && path == "/api/face_greet" -> {
+                    val resp = try {
+                        FaceGreetSettings.applyPostJson(JSONObject(body.ifBlank { "{}" }))
                     } catch (e: Exception) {
                         JSONObject().put("success", false).put("error", e.message ?: "lỗi")
                     }

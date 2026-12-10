@@ -106,6 +106,23 @@ object SelfControlStore {
         sp().edit().putInt("idle_nudge_sec", sec.coerceIn(10, 180)).apply()
     }
 
+    /** Chào khi cam thấy người (faceDetect). Mặc định tắt. */
+    fun isFaceGreetEnabled(): Boolean = prefs?.getBoolean("face_greet_enabled", false) ?: false
+
+    fun setFaceGreetEnabled(on: Boolean) {
+        sp().edit().putBoolean("face_greet_enabled", on).apply()
+    }
+
+    /** Phút giữa 2 lần chào; -1 = dùng mặc định 5; 0 = không chờ (vẫn cần absence 60s). */
+    fun getFaceGreetEveryMin(): Int {
+        if (prefs == null || !prefs!!.contains("face_greet_every_min")) return -1
+        return prefs!!.getInt("face_greet_every_min", 5)
+    }
+
+    fun setFaceGreetEveryMin(min: Int) {
+        sp().edit().putInt("face_greet_every_min", min.coerceIn(0, 120)).apply()
+    }
+
     fun normalizeMusicServerUrl(url: String): String {
         var u = url.trim()
         if (u.isEmpty()) return DEFAULT_MUSIC_SERVER
