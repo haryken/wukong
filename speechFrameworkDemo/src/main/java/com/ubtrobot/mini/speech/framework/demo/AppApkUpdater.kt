@@ -18,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,7 +33,7 @@ object AppApkUpdater {
     "com.ubtrobot.mini.speech.framework.demo.APK_INSTALL_STATUS"
   const val DEFAULT_GITHUB_REPO = "haryken/wukong"
   /** Giới hạn APK upload/tải (~120 MB). */
-  const val MAX_APK_BYTES = 120L * 1024L * 1024L
+  const val MAX_APK_BYTES = 200L * 1024L * 1024L
 
   private val busy = AtomicBoolean(false)
   private val pool = Executors.newSingleThreadExecutor { r ->
@@ -177,6 +178,87 @@ object AppApkUpdater {
     return statusJson().put("success", true).put("started", true)
   }
 
+  /** Stream APK trực tiếp từ HTTP socket xuống file (chỉ dùng 64 KB RAM) rồi cài nền. */
+  fun startUploadInstallFromStream(
+    input: InputStream,
+    contentLength: Long,
+    fileName: String?
+  ): JSONObject {
+    if (contentLength <= 0L) {
+      return statusJson().put("success", false).put("error", "File APK rỗng")
+    }
+    if (contentLength > MAX_APK_BYTES) {
+      return statusJson().put(
+        "success",
+        false
+      ).put("error", "APK quá lớn (tối đa ${MAX_APK_BYTES / 1024 / 1024} MB)")
+    }
+    if (!busy.compareAndSet(false, true)) {
+      return statusJson().put("success", false).put("error", "Đang cập nhật — chờ xong")
+    }
+    val name = (fileName ?: "upload.apk").replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val dir = updateDir()
+    val apk = File(dir, name)
+    var totalRead = 0L
+    val head = ByteArray(4)
+    var headLen = 0
+    try {
+      eyes("DOWNLOAD")
+      setPhase("download", "Đang nhận APK (0 / ${contentLength / 1024 / 1024} MB)…")
+      val buf = ByteArray(64 * 1024)
+      var lastReport = 0L
+      FileOutputStream(apk).use { out ->
+        while (totalRead < contentLength) {
+          val toRead = minOf(buf.size.toLong(), contentLength - totalRead).toInt()
+          val n = input.read(buf, 0, toRead)
+          if (n <= 0) break
+          if (headLen < 4) {
+            val copy = minOf(4 - headLen, n)
+            System.arraycopy(buf, 0, head, headLen, copy)
+            headLen += copy
+          }
+          out.write(buf, 0, n)
+          totalRead += n
+          if (totalRead - lastReport >= 4L * 1024L * 1024L) {
+            lastReport = totalRead
+            setPhase(
+              "download",
+              "Đang nhận APK (${totalRead / 1024 / 1024} / ${contentLength / 1024 / 1024} MB)…"
+            )
+          }
+        }
+      }
+      if (totalRead != contentLength) {
+        apk.delete()
+        busy.set(false)
+        fail("Upload bị ngắt ($totalRead / $contentLength bytes)")
+        return statusJson().put("success", false).put("error", message)
+      }
+      if (headLen < 4 || !looksLikeApk(head)) {
+        apk.delete()
+        busy.set(false)
+        fail("Không phải file APK (thiếu ZIP/PK header)")
+        return statusJson().put("success", false).put("error", message)
+      }
+    } catch (e: Exception) {
+      apk.delete()
+      busy.set(false)
+      fail("Nhận APK lỗi: ${e.message}")
+      return statusJson().put("success", false).put("error", message)
+    }
+    pool.execute {
+      var keepBusyForInstall = false
+      try {
+        keepBusyForInstall = installApkFile(apk)
+      } catch (e: Exception) {
+        fail(e.message ?: "lỗi")
+      } finally {
+        if (!keepBusyForInstall) busy.set(false)
+      }
+    }
+    return statusJson().put("success", true).put("started", true)
+  }
+
   /** Lưu bytes APK rồi cài (chạy nền). */
   fun startUploadInstall(bytes: ByteArray, fileName: String?): JSONObject {
     if (bytes.isEmpty()) {
@@ -225,8 +307,15 @@ object AppApkUpdater {
     }
     eyes("INSTALL")
     setPhase("install", "Đang cài ${apk.name} (${apk.length() / 1024} KB)…")
-    ApkInstallAutoClicker.ensureEnabled(ctx)
     ApkInstallAutoClicker.arm(ctx)
+    val wasRunning = ApkInstallAutoClicker.isRunning(ctx)
+    ApkInstallAutoClicker.ensureEnabled(ctx, forceKickIfNotRunning = true)
+    if (!wasRunning) {
+      try {
+        Thread.sleep(600)
+      } catch (_: InterruptedException) {
+      }
+    }
     try {
       installViaPackageInstaller(ctx, apk)
       return true
@@ -428,6 +517,7 @@ object AppApkUpdater {
         PackageInstaller.STATUS_PENDING_USER_ACTION -> {
           val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
           if (confirm != null && context != null) {
+            ApkInstallAutoClicker.arm(context)
             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
               context.startActivity(confirm)

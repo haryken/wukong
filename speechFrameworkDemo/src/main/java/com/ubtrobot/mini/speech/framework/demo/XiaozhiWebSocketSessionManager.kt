@@ -282,6 +282,7 @@ class XiaozhiWebSocketSessionManager(
         afterRobotSkill: Boolean,
         reason: String
     ) {
+        MouthLedTalkController.onSpeakingStop()
         mainHandler.post { onTtsStoppedRestartMic?.invoke() }
         delay(if (wasGreeting || afterRobotSkill) PRE_TING_MIC_WARMUP_MS else 150L)
         // Mở mic lại sau TTS: ting + mắt cười.
@@ -650,6 +651,7 @@ class XiaozhiWebSocketSessionManager(
                                     isTtsPlayingSinceMs = System.currentTimeMillis()
                                 }
                                 cancelIdleNudgeWatch("TTS start")
+                                MouthLedTalkController.onSpeakingStart()
                                 try {
                                     IdleAmbientSkillScheduler.noteCommunicating()
                                 } catch (_: Throwable) {
@@ -715,6 +717,7 @@ class XiaozhiWebSocketSessionManager(
                                     }
                                     if (OttoMusicPlayer.isPlaying()) {
                                         Log.i(TAG, "TTS stop lúc đang phát nhạc local – không reopen/listen")
+                                        MouthLedTalkController.onSpeakingStop()
                                         isTtsPlaying = false
                                         isTtsPlayingSinceMs = 0L
                                         lastTtsStopClearedAt = System.currentTimeMillis()
@@ -904,6 +907,7 @@ class XiaozhiWebSocketSessionManager(
      * Gọi từ main thread khi wake word detected, trước khi publish / startRecognitionAfterWakeup.
      */
     override fun forceStopPlaybackForHeyMini() {
+        MouthLedTalkController.onSpeakingStop()
         isTtsPlaying = false
         isTtsPlayingSinceMs = 0L
         heyMiniJustTriggered = true

@@ -206,6 +206,7 @@ class DirectAiSessionManager(
         player.onStarted = {
             Log.i(TAG, "[$backend] TTS start (pcm=$ttsPcmBytesThisTurn B)")
             cancelIdleNudgeWatch("TTS start")
+            com.ubtrobot.mini.speech.framework.demo.MouthLedTalkController.onSpeakingStart()
             try {
                 com.ubtrobot.mini.speech.framework.demo.IdleAmbientSkillScheduler.noteCommunicating()
             } catch (_: Throwable) {
@@ -266,6 +267,7 @@ class DirectAiSessionManager(
         geminiTurnStreaming = false
         geminiDrainToken++
         player.forceStop()
+        com.ubtrobot.mini.speech.framework.demo.MouthLedTalkController.onSpeakingStop()
     }
 
     override fun forceStopPlaybackForHeyMini() {
@@ -370,6 +372,7 @@ class DirectAiSessionManager(
     }
 
     private fun finishTtsAndOpenMic(reason: String) {
+        com.ubtrobot.mini.speech.framework.demo.MouthLedTalkController.onSpeakingStop()
         responding = false
         openMicAfterTts(reason)
         mainHandler.post {

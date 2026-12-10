@@ -167,6 +167,7 @@ object DemoSpeech : SpeechModuleFactory() {
         //Load the wake-up sound effect in advance
         WakeupAudioPlayer.get(appContext)
         com.ubtrobot.mini.speech.framework.demo.selfcontrol.SystemSoundSettings.onAppBootReady()
+        MouthLedTalkController.setIdleWhite()
 
         val hostService = service!!
 

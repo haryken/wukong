@@ -133,6 +133,7 @@ object SelfControlHttpServer {
      */
     fun start(context: Context) {
         SelfControlStore.init(context)
+        IdleNudgeSettings.init(context)
         WakeEngineSettings.init(context)
         AppApkUpdater.init(context)
         appContext = context.applicationContext
@@ -273,7 +274,7 @@ object SelfControlHttpServer {
                 return
             }
 
-            // Upload APK (binary) — timeout dài hơn
+            // Upload APK (binary) — stream thẳng xuống file (tránh OOM khi APK > 100 MB)
             if (method == "POST" && path == "/api/app_update/upload") {
                 sock.soTimeout = 10 * 60_000
                 if (contentLength <= 0L || contentLength > MAX_APK_UPLOAD_BYTES) {
@@ -283,9 +284,8 @@ object SelfControlHttpServer {
                     )
                     return
                 }
-                val apkBytes = readExact(rawIn, contentLength.toInt())
                 val fileName = queryParam(query, "name") ?: "upload.apk"
-                val resp = AppApkUpdater.startUploadInstall(apkBytes, fileName)
+                val resp = AppApkUpdater.startUploadInstallFromStream(rawIn, contentLength, fileName)
                 writeResponse(
                     sock.getOutputStream(),
                     if (resp.optBoolean("success") || resp.optBoolean("started")) 200 else 400,
@@ -1018,6 +1018,8 @@ object SelfControlHttpServer {
             append("HTTP/1.1 $status\r\n")
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${bytes.size}\r\n")
+            append("Cache-Control: no-store, no-cache, must-revalidate\r\n")
+            append("Pragma: no-cache\r\n")
             append("Access-Control-Allow-Origin: *\r\n")
             append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
             append("Access-Control-Allow-Headers: Content-Type\r\n")

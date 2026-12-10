@@ -712,14 +712,14 @@
             <input type="file" id="update_apk_file" accept=".apk,application/vnd.android.package-archive">
             <button type="button" class="btn btn-settings-save" id="btn_update_upload" onclick="uploadAppUpdate()">📤 Cài file này</button>
         </div>
+    </div>
 
-        <div class="sc-confirm" id="sc_confirm" hidden>
-            <div class="sc-confirm-box" role="dialog" aria-modal="true" aria-labelledby="sc_confirm_msg">
-                <p id="sc_confirm_msg"></p>
-                <div class="sc-confirm-actions">
-                    <button type="button" class="btn wake-btn-cancel" id="sc_confirm_cancel">Huỷ</button>
-                    <button type="button" class="btn btn-stop" id="sc_confirm_ok">Xoá</button>
-                </div>
+    <div class="sc-confirm" id="sc_confirm" hidden>
+        <div class="sc-confirm-box" role="dialog" aria-modal="true" aria-labelledby="sc_confirm_msg">
+            <p id="sc_confirm_msg"></p>
+            <div class="sc-confirm-actions">
+                <button type="button" class="btn wake-btn-cancel" id="sc_confirm_cancel">Huỷ</button>
+                <button type="button" class="btn btn-stop" id="sc_confirm_ok">Xoá</button>
             </div>
         </div>
     </div>
@@ -2076,40 +2076,60 @@
 
         async function uploadAppUpdate() {
             const input = document.getElementById('update_apk_file');
+            const st = document.getElementById('update_status');
             const file = input && input.files && input.files[0];
             if (!file) {
+                if (st) st.textContent = '⚠️ Hãy chọn file .apk trước rồi bấm Cài file này.';
                 showToast('Chọn file .apk trước');
                 return;
             }
             if (!/\.apk$/i.test(file.name) && file.type !== 'application/vnd.android.package-archive') {
+                if (st) st.textContent = '⚠️ File phải có đuôi .apk';
                 showToast('File phải là .apk');
                 return;
             }
-            const ok = await scConfirm(
-                'Cài file "' + file.name + '" (' + Math.round(file.size / 1024) + ' KB) lên robot?\nMắt sẽ hiện DOWNLOAD → INSTALL.',
-                'Cài APK'
+            const mb = (file.size / (1024 * 1024)).toFixed(1);
+            const ok = window.confirm(
+                'Cài file "' + file.name + '" (' + mb + ' MB) lên robot?\nMắt robot sẽ hiện DOWNLOAD → INSTALL rồi tự khởi động lại.'
             );
             if (!ok) return;
             updateSetBusy(true);
-            document.getElementById('update_status').textContent = '⏳ Đang gửi APK lên robot…';
+            if (st) st.textContent = '⏳ Đang gửi APK lên robot (0% · 0 / ' + mb + ' MB)…';
             try {
-                const buf = await file.arrayBuffer();
                 const name = encodeURIComponent(file.name);
-                const resp = await fetch('/api/app_update/upload?name=' + name, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/vnd.android.package-archive' },
-                    body: buf
+                const result = await new Promise((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('POST', '/api/app_update/upload?name=' + name, true);
+                    xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
+                    xhr.upload.onprogress = (ev) => {
+                        if (ev.lengthComputable && st) {
+                            const pct = Math.min(100, Math.round(ev.loaded * 100 / ev.total));
+                            const sentMb = (ev.loaded / (1024 * 1024)).toFixed(1);
+                            st.textContent = '⏳ Đang gửi APK lên robot (' + pct + '% · ' + sentMb + ' / ' + mb + ' MB)…';
+                        }
+                    };
+                    xhr.onload = () => {
+                        let d = {};
+                        try { d = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+                        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: d });
+                    };
+                    xhr.onerror = () => reject(new Error('Mất kết nối khi gửi APK (kiểm tra Wi-Fi robot)'));
+                    xhr.ontimeout = () => reject(new Error('Quá thời gian gửi APK'));
+                    xhr.timeout = 10 * 60 * 1000;
+                    xhr.send(file);
                 });
-                const d = await resp.json();
+                const d = result.data || {};
                 updateRenderStatus(d);
-                if (!resp.ok && !d.started) {
+                if (!result.ok && !d.started) {
+                    if (st) st.textContent = '❌ ' + (d.error || ('Upload thất bại (HTTP ' + result.status + ')'));
                     showToast('❌ ' + (d.error || 'Upload thất bại'));
                     updateSetBusy(false);
                 } else {
-                    showToast('⏳ Đang cài — xem mắt robot');
+                    showToast('⏳ Đã gửi xong — robot đang tự cài');
                     updateStartPoll();
                 }
             } catch (err) {
+                if (st) st.textContent = '❌ Lỗi: ' + err.message;
                 showToast('Lỗi: ' + err.message);
                 updateSetBusy(false);
             }
