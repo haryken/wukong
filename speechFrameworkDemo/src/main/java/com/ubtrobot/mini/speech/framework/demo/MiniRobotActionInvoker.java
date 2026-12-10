@@ -1111,7 +1111,8 @@ public final class MiniRobotActionInvoker {
         if (skillName == null || skillName.isEmpty()) return false;
         String silentId = RobotBuiltinActionCatalog.silentActionIdForSkill(skillName);
         if (!silentId.isEmpty()) {
-            if (invokePlayActionExact(silentId)) {
+            // Không bật suppress: cử chỉ cảm xúc lượt này không được chặn tay của lượt sau.
+            if (invokePlayActionExact(silentId, false)) {
                 Log.i(TAG, "LLM body \"" + skillName + "\" → ActionApi.playAction(\""
                         + silentId + "\") (silent)");
                 return true;
@@ -1127,8 +1128,12 @@ public final class MiniRobotActionInvoker {
 
     /** Chỉ 1 motion id — không fallback sang dance (tránh lệch hành động). Public cho UI tryout. */
     public static boolean invokePlayActionExact(String actionId) {
+        return invokePlayActionExact(actionId, true);
+    }
+
+    private static boolean invokePlayActionExact(String actionId, boolean suppressLlmEmotion) {
         if (actionId == null || actionId.trim().isEmpty()) return false;
-        suppressLlmEmotionForRobotAction(SUPPRESS_LLM_EMOTION_FOR_ACTION_MS);
+        if (suppressLlmEmotion) suppressLlmEmotionForRobotAction(SUPPRESS_LLM_EMOTION_FOR_ACTION_MS);
         try {
             Class<?> c = Class.forName("com.ubtrobot.action.ActionApi");
             Method get = c.getMethod("get");

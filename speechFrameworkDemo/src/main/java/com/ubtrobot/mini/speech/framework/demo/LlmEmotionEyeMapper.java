@@ -17,15 +17,15 @@ public final class LlmEmotionEyeMapper {
 
     static {
         /* 1 Chào */
-        reg("greeting", "emo_007");
-        reg("say_hi", "emo_007");
+        reg("greeting", "emo_007", "emo_003", "emo_008");
+        reg("say_hi", "emo_007", "emo_003", "emo_008");
 
         /* 2 Vẫy tay */
         reg("wave", "emo_003");
 
         /* 3 Vui */
-        reg("happy", "emo_008", "emo_007", "emo_003", "emo_009", "emo_012", "emo_014");
-        reg("laughing", "emo_008", "emo_007", "emo_003", "emo_009", "emo_012", "emo_014");
+        reg("happy", "emo_008", "emo_007", "emo_003");
+        reg("laughing", "emo_008", "emo_007", "emo_003");
 
         /* 4 Hài / nghịch */
         reg("funny", "emo_008");
@@ -54,7 +54,7 @@ public final class LlmEmotionEyeMapper {
         reg("scratch", "emo_010");
 
         /* 11 Buồn */
-        reg("sad", "emo_001", "emo_014");
+        reg("sad", "emo_001", "emo_014", "emo_009", "emo_012");
 
         /* 12 Buồn ngủ */
         reg("sleepy", "emo_020", "emo_002");
@@ -105,17 +105,33 @@ public final class LlmEmotionEyeMapper {
         String key = normalize(emotion);
         String[] eyes = EMOTION_TO_EYES.get(key);
         if (eyes != null && eyes.length > 0) {
-            return eyes[RANDOM.nextInt(eyes.length)];
+            return pickAvoidingLast(eyes);
         }
         for (Map.Entry<String, String[]> e : EMOTION_TO_EYES.entrySet()) {
             if (key.contains(e.getKey()) || e.getKey().contains(key)) {
                 String[] pool = e.getValue();
                 if (pool != null && pool.length > 0) {
-                    return pool[RANDOM.nextInt(pool.length)];
+                    return pickAvoidingLast(pool);
                 }
             }
         }
         return DEFAULT_EXPRESS;
+    }
+
+    private static volatile String lastPicked = "";
+
+    /** Lượt liền nhau cùng một mắt trông như "không có biểu cảm" — đổi mắt khi pool cho phép. */
+    private static String pickAvoidingLast(String[] pool) {
+        int lastIdx = java.util.Arrays.asList(pool).indexOf(lastPicked);
+        int i;
+        if (pool.length > 1 && lastIdx >= 0) {
+            i = RANDOM.nextInt(pool.length - 1);
+            if (i >= lastIdx) i++;
+        } else {
+            i = RANDOM.nextInt(pool.length);
+        }
+        lastPicked = pool[i];
+        return pool[i];
     }
 
     private LlmEmotionEyeMapper() {}

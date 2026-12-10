@@ -577,6 +577,8 @@ class DirectAiSessionManager(
         geminiActivityOpen = false
         geminiSpeechGate.reset()
         clearGeminiPreroll()
+        // Socket chết bất thường có thể còn treo phía server → resume bằng handle cũ bị 1008.
+        geminiResumeHandle = ""
         // Giữ geminiSttBuf / pendingRecoverUtterance — cần để recover lượt nói.
         synchronized(geminiTranscriptLock) {
             geminiTtsBuf.setLength(0)
@@ -617,7 +619,7 @@ class DirectAiSessionManager(
                 if (channelOpen) {
                     wsReconnectAttempts = 0
                     reopenMicAfterReconnect()
-                } else if (wsReconnectAttempts < WS_RECONNECT_MAX_ATTEMPTS) {
+                } else if (ws == null && !connecting.get() && wsReconnectAttempts < WS_RECONNECT_MAX_ATTEMPTS) {
                     scheduleWsReconnect("retry-after-fail")
                 }
             }
@@ -1208,7 +1210,9 @@ class DirectAiSessionManager(
             channelOpen = true
             return
         }
-        if (ws != null && channelOpen) return
+        // Socket đang chờ setupComplete vẫn giữ session trên server: dial thêm sẽ bị 1008
+        // "already connected". Watchdog setup lo trường hợp treo.
+        if (ws != null) return
         if (!connecting.compareAndSet(false, true)) return
         cfg = AiBackendSettings.config()
         val key = when (backend) {
@@ -1290,6 +1294,7 @@ class DirectAiSessionManager(
                 if (wasOurs) channelOpen = false
                 if (wasOurs) ws = null
                 Log.i(TAG, "[$backend] ws closed $code $reason")
+                if (code == 1008) geminiResumeHandle = ""
                 // closeWs() đã null ws trước close → wasOurs=false → không reconnect khi dispose.
                 if (wasOurs) onWsDropped("closed:$code")
             }
@@ -1805,6 +1810,7 @@ class DirectAiSessionManager(
     private fun closeWs(reason: String) {
         // Đóng chủ động (dispose / forceReconnect) — không schedule reconnect từ onClosed.
         cancelWsReconnect()
+        if (reason != "goAway") geminiResumeHandle = ""
         val s = ws
         ws = null
         channelOpen = false

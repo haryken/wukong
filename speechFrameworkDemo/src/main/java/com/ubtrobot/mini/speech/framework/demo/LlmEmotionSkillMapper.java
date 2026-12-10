@@ -11,7 +11,7 @@ import java.util.Set;
  * Map {@code emotion} server ({@code type:"llm"}) → skill ROM (không dùng {@code SAY_HI} — có âm hệ thống chen TTS):
  * {@code SCRATCH}, {@code HAND_KISS}, {@code HUG}, {@code BE_CUTE}, {@code FRIGHTEN}, {@code NOD}, {@code SHAKE_HAND}.
  * Nhóm chào/vui (happy, greeting, …) → random
- * {@code BE_CUTE}/{@code HAND_KISS}/{@code SCRATCH}/{@code HUG}/{@code NOD}/{@code SHAKE_HAND}.
+ * {@code BE_CUTE}/{@code HAND_KISS}/{@code HUG}/{@code NOD}/{@code SHAKE_HAND}/{@code WAVE_LEFT}/{@code WAVE_RIGHT}.
  * Không khớp → {@link #DEFAULT_SKILL} ({@code BE_CUTE}).
  */
 public final class LlmEmotionSkillMapper {
@@ -30,14 +30,16 @@ public final class LlmEmotionSkillMapper {
 
     /**
      * Pool random cho emotion chào / vui / hôn gió — tránh luôn cùng 1 skill.
+     * Chỉ skill có motion ActionApi silent: SCRATCH đi SkillApi, thường không cử động khi đang TTS.
      */
     private static final String[] FRIENDLY_RANDOM_POOL = {
             SKILL_BE_CUTE,
             SKILL_HAND_KISS,
-            SKILL_SCRATCH,
             SKILL_HUG,
             SKILL_NOD,
-            SKILL_HANDSHAKE
+            SKILL_HANDSHAKE,
+            "WAVE_LEFT",
+            "WAVE_RIGHT"
     };
 
     private static final String MARK_FRIENDLY_RANDOM = "__FRIENDLY_RANDOM__";
@@ -66,7 +68,7 @@ public final class LlmEmotionSkillMapper {
         regFriendlyRandom("hon");
         regFriendlyRandom("hôn");
 
-        reg("embarrassed", SKILL_SCRATCH);
+        reg("embarrassed", "TILT_HEAD");
 
         reg("loving", SKILL_HUG);
 
